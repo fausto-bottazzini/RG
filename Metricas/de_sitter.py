@@ -3,6 +3,13 @@ from Tensores.metrica import Metrica
 from Tensores.tensor import Tensor
 
 class DeSitter(Metrica):
+    """
+    Espacio-tiempo con constante cosmológica Lambda.
+
+    Lambda > 0 : de Sitter
+    Lambda = 0 : Minkowski en coordenadas esféricas
+    Lambda < 0 : anti-de Sitter
+    """
     def __init__(self, Lambda):
         super().__init__()
         t, r, theta, phi = sp.symbols("t r theta phi", real=True)

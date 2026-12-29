@@ -3,3 +3,4 @@ scipy
 sympy
 matplotlib
 numba
+imageio-ffmpeg

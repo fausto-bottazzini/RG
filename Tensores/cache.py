@@ -17,10 +17,8 @@ class TensorCache:
         self.path.mkdir(exist_ok=True)
 
     def _build_metric_hash(self):
-        """Hash para la metrica segun sus parametros y coordenadas"""
-        txt = (repr(self.metric.g)
-                + repr(self.metric.coords)
-                + repr(self.metric.params))
+        """Identificador simbólico de la métrica."""
+        txt = (sp.srepr(self.metric.g.to_matrix()) + repr(self.metric.coords) + repr(self.metric.params))
         return hashlib.sha256(txt.encode()).hexdigest()[:16]
 
     def save(self, name, obj):

@@ -12,7 +12,7 @@ class SolverGeodesica:
         self.evaluator.sistema(y, out)
         return out
 
-    def resolver(self, x0, u0, intervalo, *, metodo="DOP853", rtol=1e-9, atol=1e-11, max_step=np.inf):
+    def resolver(self, x0, u0, intervalo, *, metodo="DOP853", rtol=1e-9, atol=1e-11, max_step=np.inf, eventos=None):
         """
         Integra una geodésica.
 
@@ -26,6 +26,9 @@ class SolverGeodesica:
 
         intervalo : tuple
             (lambda_inicial, lambda_final)
+    
+        eventos : callable, optional
+            Función que define los eventos de detención.
         """
 
         x0 = np.asarray(x0, dtype=float)
@@ -42,5 +45,5 @@ class SolverGeodesica:
         y0[:self.dim] = x0
         y0[self.dim:] = u0
 
-        return solve_ivp(self._rhs, intervalo, y0, method=metodo, rtol=rtol, atol=atol, max_step=max_step)
+        return solve_ivp(self._rhs, intervalo, y0, method=metodo, rtol=rtol, atol=atol, max_step=max_step, events=eventos)
 

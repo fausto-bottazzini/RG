@@ -1,4 +1,8 @@
 import numpy as np
+import sympy as sp
+
+from Metricas.FLRW import FLRW
+from Metricas.kerr import Kerr
 
 class Invariantes:
     """
@@ -10,6 +14,16 @@ class Invariantes:
         self.metrica = metrica
         self.dim = metrica.g.dim
         self._metric_num = metrica.numeric("metric")
+
+        self._a = None
+        self._a_variable = False
+
+        if isinstance(metrica, FLRW):
+            t = metrica.coords[0]
+            a = sp.sympify(metrica.params["a"])
+
+            self._a = sp.lambdify(t, a, "numpy")
+            self._a_variable = a.has(t)
 
     def _metric_matrix(self, coords):
         """Evalua la metrica y reconstruye la matriz densa."""
@@ -62,7 +76,7 @@ class Invariantes:
 
     def _carter(self, coords, p, norma, energia, momento_angular):
         """Constante de Carter para Kerr en coords de Boyer-Lindquist."""
-        if "a" not in self.metrica.params:
+        if not isinstance(self.metrica, Kerr):
             return np.nan
         a = float(self.metrica.params["a"])
         theta = coords[2]
@@ -88,26 +102,38 @@ class Invariantes:
             momento[i] = valores["momento_angular"]
             carter[i] = valores["carter"]
 
-        return {"lambda": resultado.t,
-                "norma": norma,
-                "energia": energia,
-                "momento_angular": momento,
-                "carter": carter}
+        datos = {"lambda": resultado.t, "norma": norma, "energia": energia, "momento_angular": momento, "carter": carter}
 
+        if self._a is not None and n and energia[0] != 0:
+            tol = 1e-10 * min(1.0, energia[0]**2)
+            if abs(norma[0]) <= tol:
+                datos["aE"] = self._a(resultado.y[0]) * energia
+
+        return datos
+    
     def errores(self, resultado):
-        """Calcula la desviación de cada invariante respecto de su valor inicial."""
+        """Calcula la desviación de cada cantidad conservada."""
         datos = self.trayectoria(resultado)
-        errores={}
-        nombres = ("norma", "energia", "momento_angular", "carter")
+        errores = {}
+        
+        if self._a_variable:        # La energía puede variar en FLRW dinámico.
+            datos["energia"] = np.full_like(datos["energia"], np.nan)
+
+        nombres = [key for key in datos if key != "lambda"]
+
         for nombre in nombres:
             valores = datos[nombre]
             inicial = valores[0]
             diferencia = np.abs(valores - inicial)
             escala = max(abs(inicial), np.finfo(float).eps)
-            errores[nombre] = {"absoluto": diferencia,
-                               "max_absoluto": np.max(diferencia),
-                               "relativo": diferencia / escala, 
-                               "max_relativo": np.max(diferencia / escala)}
+            
+            errores[nombre] = {
+                "absoluto": diferencia,
+                "max_absoluto": np.max(diferencia),
+                "relativo": diferencia / escala,
+                "max_relativo": np.max(diferencia / escala),
+            }
+
         return errores
 
 class Condiciones:

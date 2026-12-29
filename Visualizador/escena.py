@@ -15,17 +15,19 @@ class _GeodesicaVisual:
     color: object
     linewidth: float
     particle_size: float
+    parametro: np.ndarray
 
 
-class Visualizador2D:
+class EscenaEmbedding:
     """Escena 3D para un embedding y una o varias geodésicas."""
 
-    def __init__(self, embedding, qmin, qmax, *, nq=300, nphi=160, figsize=(11, 9), cmap="viridis"):
+    def __init__(self, embedding, qmin, qmax, *, nq=300, nphi=160, power=1.0, figsize=(11, 9), cmap="viridis"):
         self.embedding = embedding
         self.qmin = float(qmin)
         self.qmax = float(qmax)
         self.nq = int(nq)
         self.nphi = int(nphi)
+        self.power = float(power)
         self.figsize = figsize
         self.cmap = cmap
 
@@ -41,9 +43,9 @@ class Visualizador2D:
         self._animation = None
 
     def build_surface(self):
-        """Construye la superficie."""
+        """Construye y almacena la superficie."""
         if self._surface is None:
-            self._surface = self.embedding.surface(self.qmin, self.qmax, nq=self.nq, nphi=self.nphi)
+            self._surface = self.embedding.surface(self.qmin, self.qmax, nq=self.nq, nphi=self.nphi, power=self.power)
         return self._surface
 
     def ensure_axes(self, ax=None):
@@ -69,7 +71,8 @@ class Visualizador2D:
         if resultado.y.shape[1] < 2:
             raise ValueError("La geodésica debe contener al menos dos puntos.")
 
-        x, y, z = self.embedding.project(resultado)
+        x, y, z, mascara = self.embedding.project(resultado, return_mask=True)
+        parametro = np.asarray(resultado.t, dtype=float)[mascara]
         x = np.asarray(x, dtype=float)
         y = np.asarray(y, dtype=float)
         z = np.asarray(z, dtype=float)
@@ -82,13 +85,12 @@ class Visualizador2D:
 
         geo = _GeodesicaVisual(
             resultado=resultado,
-            x=x,
-            y=y,
-            z=z,
+            x=x, y=y, z=z,
             nombre=str(nombre),
             color=color,
             linewidth=float(linewidth),
             particle_size=float(particle_size),
+            parametro=parametro,
         )
 
         self._geodesicas.append(geo)
@@ -130,27 +132,7 @@ class Visualizador2D:
 
     @staticmethod
     def _get_parameter(geo):
-        """Obtiene el parámetro de integración de una geodésica."""
-        x = np.asarray(geo.x, dtype=float)
-        y = np.asarray(geo.y, dtype=float)
-        z = np.asarray(geo.z, dtype=float)
-        t = getattr(geo.resultado, "t", None)
-
-        if t is None:
-            t = np.arange(len(x), dtype=float)
-        else:
-            t = np.asarray(t, dtype=float)
-
-        if len(t) == len(x):
-            dt = np.diff(t)
-            mask = np.concatenate(([True], dt > 0.0))
-            return (t[mask], x[mask], y[mask], z[mask])
-
-        s = np.zeros(len(x), dtype=float)
-        if len(x) > 1:
-            ds = np.sqrt(np.diff(x)**2 + np.diff(y)**2 + np.diff(z)**2)
-            s[1:] = np.cumsum(ds)
-        return (s,x,y,z)
+        return geo.parametro, geo.x, geo.y, geo.z
 
     @staticmethod
     def _interpolar_geodesica(t,x,y,z,timeline):
@@ -223,22 +205,35 @@ class Visualizador2D:
 
         return (timeline, visual_data)
 
-    def draw(self, *, ax=None, title="Embedding isométrico", surface_alpha=0.72, grid=False, show_legend=True, elev=28, azim=-55, show=True):
-        """Dibuja una escena estática lista para presentación."""
-        self.build_surface()
-        X, Y, Z = self._surface
-        fig, ax = self.ensure_axes(ax)
+    def _dibujar_superficie(self, ax, alpha, malla):
+        """Dibuja la superficie con resolución visual configurable."""
+
+        X, Y, Z = self.build_surface()
+
+        if malla is not None:
+            filas, columnas = malla
+
+            i = np.linspace(0, self.nq - 1, min(filas, self.nq), dtype=int)
+            j = np.linspace(0, self.nphi - 1, min(columnas, self.nphi), dtype=int)
+
+            X, Y, Z = (v[np.ix_(i, j)] for v in (X, Y, Z))
 
         ax.plot_surface(
             X, Y, Z,
             cmap=self.cmap,
-            alpha=surface_alpha,
+            alpha=alpha,
+            rstride=1,
+            cstride=1,
             linewidth=0,
-            antialiased=True,
-            rcount=min(self.nq, 250),
-            ccount=min(self.nphi, 160),
-            zorder = 0
+            antialiased=malla is None,
+            zorder=0,
         )
+
+    def draw(self, *, ax=None, title="Embedding isométrico", surface_alpha=0.72, grid=False, show_legend=True, elev=28, azim=-55, show=True, malla=None):
+        """Dibuja una escena estática lista para presentación."""
+        
+        fig, ax = self.ensure_axes(ax)
+        self._dibujar_superficie(ax, surface_alpha, malla)
 
         handles = []
         for geo, color in zip(self._geodesicas, self._colors()):
@@ -256,7 +251,8 @@ class Visualizador2D:
             plt.show()
         return fig, ax
 
-    def animate(self, *, interval=30, frames=600, trail_length=None, title="Geodésicas en el embedding", elev=28, azim=-55, surface_alpha=0.72, show_legend=True, repeat=True, show=True):
+    def animate(self, *, interval=30, frames=600, trail_length=None, title="Geodésicas en el embedding", elev=28, azim=-55, 
+                surface_alpha=0.72, show_legend=True, repeat=True, show=True, malla=None, blit=False):
         """Crea una animación con partículas y estelas.
         frames determina la resolución temporal visual y no modifica la integración física original. 
         """
@@ -265,21 +261,9 @@ class Visualizador2D:
         if frames < 2:
             raise ValueError("frames debe ser mayor que uno.")
 
-        self.build_surface()
-        X, Y, Z = self._surface
         fig, ax = self.ensure_axes()
-
-        ax.plot_surface(
-            X, Y, Z,
-            cmap=self.cmap,
-            alpha=surface_alpha,
-            linewidth=0,
-            antialiased=True,
-            rcount=min(self.nq, 220),
-            ccount=min(self.nphi, 140),
-            zorder=0
-        )
-
+        self._dibujar_superficie(ax, surface_alpha, malla)
+                                
         timeline, visual_data = (self._pre_animacion(frames))
         colors = list(self._colors())
         artists = []
@@ -287,7 +271,8 @@ class Visualizador2D:
         for i, geo in enumerate(self._geodesicas):
             color = colors[i]
             line, = ax.plot([], [], [], color=color, linewidth=geo.linewidth, label=geo.nombre, solid_capstyle="round", zorder=15)
-            particle, = ax.plot([], [], [], marker="o", linestyle="", color=color, markeredgecolor="white", markeredgewidth=0.7, markersize=max(4.0, np.sqrt(geo.particle_size)), zorder=20)
+            particle, = ax.plot([], [], [], marker="o", linestyle="", color=color, markeredgecolor="white", 
+                                markeredgewidth=0.7, markersize=max(4.0, np.sqrt(geo.particle_size)), zorder=20)
             artists.append((line, particle))
 
         def update(frame):
@@ -317,7 +302,7 @@ class Visualizador2D:
         if show_legend:
             ax.legend(loc="upper left", frameon=True, framealpha=0.9)
 
-        animation = FuncAnimation(fig, update, frames=len(timeline), interval=interval, blit=False, repeat=repeat, cache_frame_data=False)
+        animation = FuncAnimation(fig, update, frames=len(timeline), interval=interval, blit=blit and fig.canvas.supports_blit, repeat=repeat, cache_frame_data=False)
         self._animation = animation
 
         if show:
