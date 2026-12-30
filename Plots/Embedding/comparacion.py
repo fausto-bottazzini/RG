@@ -154,6 +154,6 @@ def flrw(t0=0.0, *, a=lambda t: 1 + t / 10, ani=False, tf=10.0, frames=180, save
 if __name__ == "__main__":
 
     # metricas()
-    # hayward()
+    hayward()
     # kerr()
-    flrw(ani=True, a=lambda t: sp.exp(t / 10), tf=10, frames=300)
+    # flrw(ani=True, a=lambda t: sp.exp(t / 10), tf=10, frames=300)

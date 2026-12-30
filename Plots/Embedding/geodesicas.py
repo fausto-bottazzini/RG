@@ -103,7 +103,7 @@ if __name__ == "__main__":
 
     # schwarzschild_orbitas(ani=True)
     # schwarzschild_lensing(ani=True)
-    # hayward_orbitas(ani=True)
+    hayward_orbitas(ani=True)
     # rn_orbitas(ani=True)
     # kerr_orbitas(ani=True)
 
@@ -118,6 +118,6 @@ if __name__ == "__main__":
 
     # FLRW
 
-    cosmologia("cerrado", a=lambda t: 1 + t / 5, t0=2.0, ani=True)
+    # cosmologia("cerrado", a=lambda t: 1 + t / 5, t0=2.0, ani=True)
     # cosmologia("plano", ani=True)
     # cosmologia("abierto", ani=True)

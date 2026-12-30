@@ -11,7 +11,7 @@ class RayTracingRenderer:
             raise ValueError("horizon_color debe tener forma (3,).")
 
     @staticmethod
-    def _spherical_to_cartesian(state):
+    def _spherical_to_cartesian(state, *, posiciones=True):
         """
         Convierte una colección de estados
             (t, r, theta, phi,
@@ -32,11 +32,9 @@ class RayTracingRenderer:
         sin_phi = np.sin(phi)
         cos_phi = np.cos(phi)
 
-        x = (r * sin_theta * cos_phi)
-        y = (r * sin_theta * sin_phi)
-        z = (r * cos_theta)
-
-        position = np.column_stack((x, y, z))
+        position = None
+        if posiciones:
+            position = np.column_stack((r*sin_theta*cos_phi, r*sin_theta*sin_phi, r*cos_theta))
 
         vx = (ur * sin_theta * cos_phi + r * utheta * cos_theta * cos_phi - r * sin_theta * uphi * sin_phi)
         vy = (ur * sin_theta * sin_phi + r * utheta * cos_theta * sin_phi + r * sin_theta * uphi * cos_phi)
@@ -65,41 +63,50 @@ class RayTracingRenderer:
         s = np.zeros(len(position), dtype=float)
         np.divide(numerador, dx, out=s, where=valid_direction)
 
-        valid = (valid_direction & (s > 0.0))
+        # Un rayo axial puede escapar exactamente sobre el plano.
+        valid = valid_direction & (s >= -1e-12 * abs(x_plane))
         hit = (position + s[:, None] * direction)
 
         return hit, valid
 
-    def render(self, resultado, camara, *, background_distance=None):
-        """Genera una imagen RGB segun los estados."""
-        if not hasattr(resultado, "estado"):
-            raise ValueError("resultado debe ser un RayTracingResult.")
+    @classmethod
+    def escapes(cls, resultado, *, posiciones=True):
+        """Normaliza la salida del integrador general y del orbital en orden de píxel."""
+        if not np.isin(resultado.status, (STATUS_ESCAPE, STATUS_HORIZON)).all():
+            raise ValueError("Hay rayos sin resolver o eventos incompatibles con el fondo.")
+        if hasattr(resultado, "direccion"):
+            if posiciones and resultado.posicion is None:
+                raise ValueError("El plano requiere las posiciones de escape.")
+            return resultado.posicion, resultado.direccion
 
-        estado = np.asarray(resultado.estado, dtype=float)
-        status = np.asarray(resultado.status)
+        estados = resultado.estado[resultado.status == STATUS_ESCAPE]
+        return cls._spherical_to_cartesian(estados, posiciones=posiciones)
 
-        N = len(estado)
-        if N != camara.width * camara.height:
-            raise ValueError("La cantidad de rayos no coincide con la resolución de la cámara.")
-        if background_distance is None:
-            background_distance = (self.background.distance)
+    def render(self, resultado, camara, *, background_distance=None, ss=1):
+        """Proyecta las dos variantes del trazado sobre el mismo fondo plano."""
+        status = resultado.status
+        if status.size != camara.width * camara.height:
+            raise ValueError("La cantidad de rayos no coincide con la cámara.")
+        if ss < 1 or camara.width % ss or camara.height % ss:
+            raise ValueError("El sensor debe ser múltiplo del sobremuestreo.")
 
-        image = np.zeros((N, 3), dtype=float)
-
-        escape = (status == STATUS_ESCAPE)
-        if np.any(escape):
-            position, direction = (self._spherical_to_cartesian(estado[escape]))
-            hit, valid = (self._intersect_plane_x(position, direction, -float(background_distance)))
-            indices = np.flatnonzero(escape)
-
-            if np.any(valid):
-                colors = self.background.sample(hit[valid], direction[valid])
-                image[indices[valid]] = colors
-
-        horizon = (status == STATUS_HORIZON)
-        if np.any(horizon):
-            image[horizon] = (self.horizon_color)
-
-        image = np.clip(image, 0.0, 1.0)
-
-        return image.reshape(camara.shape + (3,))
+        distancia = self.background.distance if background_distance is None else background_distance
+        posicion, direccion = self.escapes(resultado)
+        # Procesar filas completas para limitar los temporales incluso con SS=2.
+        w, h = camara.width // ss, camara.height // ss
+        imagen = np.empty((h, w, 3))
+        paso = max(1, 262144 // (camara.width * ss))
+        inicio = 0
+        for fila in range(0, h, paso):
+            filas = min(paso, h - fila)
+            bloque = status[fila*w*ss**2:(fila+filas)*w*ss**2]
+            indices = np.flatnonzero(bloque == STATUS_ESCAPE)
+            fin = inicio + indices.size
+            d = direccion[inicio:fin]
+            hit, valid = self._intersect_plane_x(posicion[inicio:fin], d, -distancia)
+            rgb = np.zeros((bloque.size, 3))
+            rgb[bloque == STATUS_HORIZON] = self.horizon_color
+            rgb[indices[valid]] = self.background.sample(hit[valid], d[valid])
+            imagen[fila:fila+filas] = rgb.reshape(filas, ss, w, ss, 3).mean(axis=(1, 3))
+            inicio = fin
+        return np.clip(imagen, 0., 1., out=imagen)

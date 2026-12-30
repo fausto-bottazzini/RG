@@ -72,6 +72,28 @@ class EscapeEvent(SurfaceEvent):
     def value(self, y):
         return (y[:, self.radial_index] - self.r_max)
 
+    def refinar(self, y0, y1, k1, k7, h, alpha):
+        """
+        Refina la intersección mediante interpolación
+        cúbica de Hermite y dos iteraciones de Newton.
+        """
+        delta = y1 - y0
+        c1 = h[:, None] * k1
+        c2 = (3.0 * delta - 2.0 * c1 - h[:, None] * k7)
+        c3 = delta - c1 - c2
+        j = self.radial_index
+
+        for _ in range(2):
+            f = (y0[:, j] - self.r_max + alpha * (c1[:, j] + alpha * (c2[:, j] + alpha * c3[:, j])))
+            df = (c1[:, j] + alpha * (2.0 * c2[:, j] + 3.0 * alpha * c3[:, j]))
+            paso = np.divide(f, df, out=np.zeros_like(f), where=np.abs(df) > EPS)
+            alpha = np.clip(alpha - paso, 0.0, 1.0)
+        
+        a = alpha[:, None]
+        y_hit = y0 + a * (c1 + a * (c2 + a * c3))
+
+        return y_hit, alpha
+
 class HorizonEvent(SurfaceEvent):
     """Termina el rayo cuando alcanza r_stop."""
     code = STATUS_HORIZON
@@ -247,16 +269,6 @@ class SolverRayTracing:
 
         self.rhs(stage, out=k6)
 
-        np.multiply(k1, 35.0 / 384.0, out=stage)
-        stage += (500.0 / 1113.0) * k3
-        stage += (125.0 / 192.0) * k4
-        stage += (-2187.0 / 6784.0) * k5
-        stage += (11.0 / 84.0) * k6
-        stage *= h_col
-        stage += y
-    
-        self.rhs(stage, out=k7)
-
         np.multiply(k1, 35.0 / 384.0, out=y5)
         np.add(y5, (500.0 / 1113.0) * k3, out=y5)
         np.add(y5, (125.0 / 192.0) * k4, out=y5)
@@ -265,6 +277,8 @@ class SolverRayTracing:
 
         y5 *= h_col
         y5 += y
+
+        self.rhs(y5, out=k7)
 
         np.multiply(k1, 5179.0 / 57600.0, out=y4)
         np.add(y4, (7571.0 / 16695.0) * k3, out=y4)
@@ -329,6 +343,7 @@ class SolverRayTracing:
 
         N = len(y)
         eventos = tuple(eventos)
+        escapes = [evento for evento in eventos if isinstance(evento, EscapeEvent)]
 
         if lambda_max is None:
             lambda_max = self._lambda_max_auto(y, eventos)
@@ -477,6 +492,21 @@ class SolverRayTracing:
                         alpha_event = evento_alpha[ocurrio_evento]
 
                         y_hit = (y_prev[ocurrio_evento] + alpha_event[:, None] * (y_next[ocurrio_evento] - y_prev[ocurrio_evento]))
+                    
+                        esc = (evento_code[ocurrio_evento] == STATUS_ESCAPE)
+                        if len(escapes) == 1 and np.any(esc):
+                            idx = event_local[esc]
+                            y_hit[esc], alpha_event[esc] = (
+                                escapes[0].refinar(
+                                    y_batch[idx],
+                                    y_new[idx],
+                                    b["k1"][idx],
+                                    b["k7"][idx],
+                                    h_trial[idx],
+                                    alpha_event[esc],
+                                )
+                            )
+                            
                         parametro_event = (parametro_batch[event_local] + alpha_event * h_acc[ocurrio_evento])
 
                         estado[event_ids] = y_hit
