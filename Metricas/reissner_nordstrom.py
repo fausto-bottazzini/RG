@@ -1,9 +1,14 @@
+"""Geometría esférica de una fuente con masa y carga eléctrica."""
+
 import sympy as sp
 from Tensores.metrica import Metrica
 from Tensores.tensor import Tensor
 
 class ReissnerNordstrom(Metrica):
+    """Métrica estática de Reissner–Nordström en coordenadas (t, r, theta, phi)."""
+
     def __init__(self, M, Q):
+        """Fija la masa M y la carga Q en unidades geométricas."""
         super().__init__()
         t, r, theta, phi = sp.symbols("t r theta phi", real=True)
         self.coords = (t, r, theta, phi)
@@ -11,6 +16,7 @@ class ReissnerNordstrom(Metrica):
         self.params["Q"] = Q
 
     def tensor_metrico(self):
+        """Construye la métrica con la corrección Q²/r² al factor de Schwarzschild."""
         M = self.params["M"]
         Q = self.params["Q"]
         _, r, theta, _ = self.coords

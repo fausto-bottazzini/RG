@@ -1,9 +1,13 @@
+"""Proyección de los rayos de escape sobre un plano y composición de la imagen RGB."""
+
 import numpy as np
 from Solver.ray_tracing import (STATUS_ESCAPE, STATUS_HORIZON)
 
 class RayTracingRenderer:
-    """Convierte el resultado del ray tracing en una imagen."""
+    """Combina un fondo plano con la máscara de captura del trazador."""
+
     def __init__(self, background, *, horizon_color=(0.0, 0.0, 0.0)):
+        """Configura el fondo y el color RGB de las capturas."""
         self.background = background
         self.horizon_color = np.asarray(horizon_color, dtype=float)
 
@@ -12,11 +16,10 @@ class RayTracingRenderer:
 
     @staticmethod
     def _spherical_to_cartesian(state, *, posiciones=True):
-        """
-        Convierte una colección de estados
-            (t, r, theta, phi,
-             ut, ur, utheta, uphi)
-        al punto cartesiano y dirección cartesiana.
+        """Convierte estados (t, r, theta, phi, ut, ur, utheta, uphi) en datos cartesianos.
+
+        Devuelve posiciones y direcciones unitarias. Con posiciones=False se omite
+        el cálculo de los puntos y se devuelve None en su lugar.
         """
         r = state[:, 1]
         theta = state[:, 2]
@@ -48,14 +51,7 @@ class RayTracingRenderer:
 
     @staticmethod
     def _intersect_plane_x(position, direction, x_plane):
-        """
-        Intersección de una recta:
-            p + s d
-        con:
-            x = x_plane
-        Devuelve el punto de intersección y una máscara
-        para rayos que realmente llegan al plano.
-        """
+        """Interseca las rectas p + s d con x = x_plane y marca los cruces hacia adelante."""
         dx = direction[:, 0]
         numerador = (x_plane - position[:, 0])
         valid_direction = (np.abs(dx) > np.finfo(float).eps)
@@ -63,15 +59,14 @@ class RayTracingRenderer:
         s = np.zeros(len(position), dtype=float)
         np.divide(numerador, dx, out=s, where=valid_direction)
 
-        # Un rayo axial puede escapar exactamente sobre el plano.
-        valid = valid_direction & (s >= -1e-12 * abs(x_plane))
+        valid = valid_direction & (s >= -1e-12 * abs(x_plane))  # El rayo axial puede terminar justo en el plano.
         hit = (position + s[:, None] * direction)
 
         return hit, valid
 
     @classmethod
     def escapes(cls, resultado, *, posiciones=True):
-        """Normaliza la salida del integrador general y del orbital en orden de píxel."""
+        """Obtiene posiciones y direcciones de escape en orden de píxel para ambos trazadores."""
         if not np.isin(resultado.status, (STATUS_ESCAPE, STATUS_HORIZON)).all():
             raise ValueError("Hay rayos sin resolver o eventos incompatibles con el fondo.")
         if hasattr(resultado, "direccion"):
@@ -83,7 +78,10 @@ class RayTracingRenderer:
         return cls._spherical_to_cartesian(estados, posiciones=posiciones)
 
     def render(self, resultado, camara, *, background_distance=None, ss=1):
-        """Proyecta las dos variantes del trazado sobre el mismo fondo plano."""
+        """Proyecta los escapes sobre el fondo, colorea las capturas y promedia ss² muestras.
+
+        Devuelve una imagen RGB en [0, 1] con alto y ancho divididos por ss.
+        """
         status = resultado.status
         if status.size != camara.width * camara.height:
             raise ValueError("La cantidad de rayos no coincide con la cámara.")
@@ -92,10 +90,9 @@ class RayTracingRenderer:
 
         distancia = self.background.distance if background_distance is None else background_distance
         posicion, direccion = self.escapes(resultado)
-        # Procesar filas completas para limitar los temporales incluso con SS=2.
         w, h = camara.width // ss, camara.height // ss
         imagen = np.empty((h, w, 3))
-        paso = max(1, 262144 // (camara.width * ss))
+        paso = max(1, 262144 // (camara.width * ss))  # Se procesan filas completas para limitar los temporales.
         inicio = 0
         for fila in range(0, h, paso):
             filas = min(paso, h - fila)

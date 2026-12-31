@@ -1,3 +1,5 @@
+"""Almacenamiento de tensores simbólicos en disco y de evaluadores numéricos en memoria."""
+
 import hashlib
 import pickle 
 import shutil
@@ -7,7 +9,10 @@ import config
 from Tensores.tensor import TensorNumerico
 
 class TensorCache:
+    """Conserva los cálculos simbólicos de una métrica en memoria y en archivos pickle."""
+
     def __init__(self, metric, cache_dir=None):
+        """Prepara un directorio distinto por métrica dentro de la caché configurada."""
         self.metric = metric
         self.memory = {}
         self.cache_dir = Path(cache_dir) if cache_dir is not None else config.CACHE_DIR
@@ -17,19 +22,19 @@ class TensorCache:
         self.path.mkdir(exist_ok=True)
 
     def _build_metric_hash(self):
-        """Identificador simbólico de la métrica."""
+        """Identifica la geometría por su matriz simbólica, coordenadas y parámetros."""
         txt = (sp.srepr(self.metric.g.to_matrix()) + repr(self.metric.coords) + repr(self.metric.params))
         return hashlib.sha256(txt.encode()).hexdigest()[:16]
 
     def save(self, name, obj):
-        """Guarda un objeto en la cache de la metrica"""
+        """Registra el objeto en memoria y lo serializa en el directorio de la métrica."""
         self.memory[name] = obj
         filename = self.path / f"{name}.pkl"
         with open(filename, "wb") as f:
             pickle.dump(obj, f)
 
     def load(self, name):
-        """Carga un objeto de la cache de la metrica"""
+        """Busca primero en memoria y luego en disco. Devuelve None si falta el objeto."""
         if name in self.memory:
             return self.memory[name]
         filename = self.path / f"{name}.pkl"
@@ -45,18 +50,18 @@ class TensorCache:
         return None
 
     def exists(self, name):
-        """Verifica si un objeto existe en la cache de la metrica"""
+        """Comprueba si el nombre figura en memoria o tiene un archivo asociado."""
         if name in self.memory:
             return True
         filename = self.path / f"{name}.pkl"
         return filename.exists()
 
     def clear(self):
-        """Borra el cache de la metrica"""
+        """Vacía la caché simbólica en memoria y conserva los archivos."""
         self.memory.clear()
 
     def clear_disk(self):
-        """Borra completamente el cache de la metrica"""
+        """Vacía la memoria y recrea el directorio de caché de esta métrica."""
         self.memory.clear()
         if self.path.exists():
             shutil.rmtree(self.path)
@@ -64,11 +69,19 @@ class TensorCache:
 
 
 class CacheNumerico:
+    """Reutiliza evaluadores de componentes tensoriales durante la vida de la métrica."""
+
     def __init__(self, metric):
+        """Asocia un diccionario de evaluadores a la métrica indicada."""
         self.metric = metric
         self.memory = {}
 
     def get(self, name, tensor, modules="numpy"):
+        """Compila las componentes con lambdify o recupera el evaluador por nombre.
+
+        La clave es name. Si cambia modules hay que vaciar la caché numérica
+        para volver a compilar una cantidad ya evaluada.
+        """
         if name in self.memory:
             return self.memory[name]
 
@@ -82,4 +95,5 @@ class CacheNumerico:
         return numeric_tensor
 
     def clear(self):
+        """Descarta las funciones numéricas compiladas de esta instancia."""
         self.memory.clear()

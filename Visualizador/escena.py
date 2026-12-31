@@ -1,3 +1,5 @@
+"""Escenas tridimensionales y animación de trayectorias proyectadas con Matplotlib."""
+
 from dataclasses import dataclass
 
 import numpy as np
@@ -7,6 +9,7 @@ from scipy.interpolate import PchipInterpolator
 
 @dataclass
 class _GeodesicaVisual:
+    """Muestras proyectadas, parámetro de integración y estilo de una trayectoria."""
     resultado: object
     x: np.ndarray
     y: np.ndarray
@@ -22,6 +25,7 @@ class EscenaEmbedding:
     """Escena 3D para un embedding y una o varias geodésicas."""
 
     def __init__(self, embedding, qmin, qmax, *, nq=300, nphi=160, power=1.0, figsize=(11, 9), cmap="viridis"):
+        """Define el dominio, el muestreo de la malla y la apariencia inicial de la figura."""
         self.embedding = embedding
         self.qmin = float(qmin)
         self.qmax = float(qmax)
@@ -43,12 +47,13 @@ class EscenaEmbedding:
         self._animation = None
 
     def build_surface(self):
-        """Construye y almacena la superficie."""
+        """Construye la malla la primera vez y devuelve las coordenadas almacenadas."""
         if self._surface is None:
             self._surface = self.embedding.surface(self.qmin, self.qmax, nq=self.nq, nphi=self.nphi, power=self.power)
         return self._surface
 
     def ensure_axes(self, ax=None):
+        """Usa los ejes recibidos o crea la figura 3D si la escena aún no tiene ejes."""
         if ax is not None:
             self._ax = ax
             self._fig = ax.figure
@@ -60,9 +65,10 @@ class EscenaEmbedding:
         return self._fig, self._ax
 
     def add_geodesica(self, resultado, *, nombre=None, color=None, linewidth=2.2, particle_size=55):
-        """Agrega una geodésica a la escena.
-        La trayectoria se proyecta una sola vez. 
-        A partir de ese momento la escena reutiliza esas coordenadas, evitando recalcular la métrica.
+        """Proyecta una geodésica una sola vez y devuelve la trayectoria incorporada.
+
+        El parámetro de integración se filtra con la misma máscara que las posiciones
+        para mantener la correspondencia al recortar la curva.
         """
         self.build_surface()
 
@@ -99,6 +105,7 @@ class EscenaEmbedding:
 
     @property
     def geodesicas(self):
+        """Trayectorias de la escena en el orden en que se agregaron."""
         return tuple(self._geodesicas)
 
     def clear_geodesicas(self):
@@ -107,6 +114,7 @@ class EscenaEmbedding:
         return self
 
     def _colors(self):
+        """Recorre los colores elegidos y completa los faltantes con la paleta de la escena."""
         cmap = plt.get_cmap("tab20b")
         for i, geo in enumerate(self._geodesicas):
             if geo.color is None:
@@ -115,6 +123,7 @@ class EscenaEmbedding:
                 yield geo.color
 
     def style_axes(self, ax, *, title=None, elev=28, azim=-55, grid=False):
+        """Ajusta orientación, etiquetas y proporciones de los ejes a la superficie."""
         ax.set_xlabel("X", labelpad=8)
         ax.set_ylabel("Y", labelpad=8)
         ax.set_zlabel("Z", labelpad=8)
@@ -132,11 +141,12 @@ class EscenaEmbedding:
 
     @staticmethod
     def _get_parameter(geo):
+        """Extrae el parámetro y las tres coordenadas de la curva proyectada."""
         return geo.parametro, geo.x, geo.y, geo.z
 
     @staticmethod
     def _interpolar_geodesica(t,x,y,z,timeline):
-        """Interpola una geodesica sobre un timeline común dado."""
+        """Interpola la curva sobre una grilla común y mantiene los extremos fuera del intervalo."""
         x = np.asarray(x, dtype=float)
         y = np.asarray(y, dtype=float)
         z = np.asarray(z, dtype=float)
@@ -189,7 +199,7 @@ class EscenaEmbedding:
         return (x_visual, y_visual, z_visual)
 
     def _pre_animacion(self, frames):
-        """Construye un timeline común para toda la escena."""
+        """Construye una grilla uniforme del parámetro y remuestrea todas las trayectorias."""
         trayectorias = []
         for geo in self._geodesicas:
             trayectorias.append(self._get_parameter(geo))
@@ -206,7 +216,7 @@ class EscenaEmbedding:
         return (timeline, visual_data)
 
     def _dibujar_superficie(self, ax, alpha, malla):
-        """Dibuja la superficie con resolución visual configurable."""
+        """Dibuja la superficie con la opacidad y la resolución visual indicadas."""
 
         X, Y, Z = self.build_surface()
 
@@ -230,7 +240,7 @@ class EscenaEmbedding:
         )
 
     def draw(self, *, ax=None, title="Embedding isométrico", surface_alpha=0.72, grid=False, show_legend=True, elev=28, azim=-55, show=True, malla=None):
-        """Dibuja una escena estática lista para presentación."""
+        """Representa la superficie y las curvas proyectadas en una vista estática."""
         
         fig, ax = self.ensure_axes(ax)
         self._dibujar_superficie(ax, surface_alpha, malla)
@@ -253,8 +263,10 @@ class EscenaEmbedding:
 
     def animate(self, *, interval=30, frames=600, trail_length=None, title="Geodésicas en el embedding", elev=28, azim=-55, 
                 surface_alpha=0.72, show_legend=True, repeat=True, show=True, malla=None, blit=False):
-        """Crea una animación con partículas y estelas.
-        frames determina la resolución temporal visual y no modifica la integración física original. 
+        """Crea una animación de partículas con estelas sobre la superficie.
+
+        frames determina el muestreo visual del parámetro y conserva la integración
+        original. interval es la demora entre cuadros en milisegundos.
         """
         if not self._geodesicas:
             raise ValueError("No hay geodésicas para animar.")
@@ -276,6 +288,7 @@ class EscenaEmbedding:
             artists.append((line, particle))
 
         def update(frame):
+            """Actualiza las líneas y partículas y devuelve los artistas que cambiaron."""
             updated = []
             for (x, y, z), (line, particle) in zip(visual_data, artists):
                 if trail_length is None:
@@ -310,14 +323,14 @@ class EscenaEmbedding:
         return animation
 
     def save(self, filename, *, dpi=300, **kwargs):
-        """Guarda la figura estática actual."""
+        """Guarda la figura actual o la dibuja primero si aún no existe."""
         if self._fig is None:
             self.draw(show=False, **kwargs)
         self._fig.savefig(filename, dpi=dpi, bbox_inches="tight")
         print(f"{filename} - save")
 
     def save_animation(self, filename, *, fps=30, writer=None, dpi=180, bitrate=8000, **kwargs):
-        """Genera y guarda una animación (MP4/GIF según extensión/writer)."""
+        """Genera y guarda la animación con Pillow para GIF o FFmpeg por defecto para video."""
         animation = self.animate(show=False, **kwargs)
         if writer is None:
             if str(filename).lower().endswith(".gif"):

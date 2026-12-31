@@ -1,3 +1,5 @@
+"""Arrastre de sistemas de referencia sobre una sección ecuatorial de Kerr."""
+
 from pathlib import Path
 import sys
 
@@ -11,10 +13,10 @@ from Metricas.kerr import Kerr
 from Plots.Embedding._common import (crear_escena, agregar_geodesicas, presentar)
 
 
-# Arrastre de referencia
+## Arrastre de referencia
 
 def dibujar_arrastre(escena, nr=10, nphi=20):
-    """Representa la velocidad angular de los ZAMO."""
+    """Dibuja la velocidad angular de los observadores de momento angular nulo (ZAMO)."""
 
     _, ax = escena.ensure_axes()
     
@@ -33,7 +35,7 @@ def dibujar_arrastre(escena, nr=10, nphi=20):
     if escala == 0:
         return
 
-    longitud = 2.1 * np.cbrt(omega / escala)  # Compresión visual para distinguir las flechas exteriores
+    longitud = 2.1 * np.cbrt(omega / escala)  # La raíz cúbica hace visibles las flechas exteriores.
 
     phi = np.linspace(0.0, 2 * np.pi, nphi, endpoint=False)
     c = np.cos(phi)
@@ -44,9 +46,10 @@ def dibujar_arrastre(escena, nr=10, nphi=20):
               color="white", alpha=0.85, linewidth=1.0, arrow_length_ratio=0.28)
 
 
-# Visualización
+## Visualización
 
 def main(save=False, ani=False, show=True):
+    """Superpone una caída inicialmente retrógrada al campo de arrastre de Kerr."""
     a = 0.99
     rmin = 1 + np.sqrt(1 - a**2) + 0.001
 

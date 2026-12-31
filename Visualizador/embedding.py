@@ -1,8 +1,22 @@
+"""Construcción de superficies de revolución a partir de una sección de la métrica."""
+
 import numpy as np
 from scipy.integrate import cumulative_trapezoid
 
 class Embedding:
+    """Representa una sección ortogonal (q, phi) mediante un perfil meridiano.
+
+    La coordenada cilíndrica rho fija la circunferencia de cada paralelo.
+    El perfil z se determina igualando las distancias radiales de la sección
+    y de la superficie en el espacio ambiente.
+    """
+
     def __init__(self, metrica, coordenadas=(1, 3), fijas=None, *, signo_z=1):
+        """Selecciona los índices de q y phi y los valores fijos de las demás coordenadas.
+
+        signo_z es el signo de dz² en el espacio ambiente. Vale +1 para un espacio
+        euclídeo y -1 para una dirección temporal.
+        """
         self.metrica = metrica
         self.q_index = coordenadas[0]
         self.phi_index = coordenadas[1]
@@ -24,10 +38,7 @@ class Embedding:
         self._validar_componentes()
 
     def _validar_fijas(self):
-        """
-        Verifica que todas las coordenadas no pertenecientes
-        a la sección estén fijadas.
-        """
+        """Exige un valor para cada coordenada ajena a la sección."""
 
         requeridas = set(range(self.dim))
         requeridas.remove(self.q_index)
@@ -43,10 +54,7 @@ class Embedding:
             raise ValueError(f"No se pueden fijar las coordenadas de la sección: {sorted(sobrantes)}")
 
     def _validar_componentes(self):
-        """
-        Verifica que los componentes necesarios de la métrica
-        estén disponibles.
-        """
+        """Comprueba que existan las componentes diagonales de la sección elegida."""
         necesarios = ((self.q_index, self.q_index), (self.phi_index, self.phi_index))
 
         for indice in necesarios:
@@ -54,9 +62,7 @@ class Embedding:
                 raise ValueError(f"La métrica no contiene el componente g{indice} necesario para el embedding.")
 
     def _metric_components(self, q):
-        """
-        Evalúa las componentes de la métrica de la sección
-        """
+        """Evalúa g_qq, g_phiphi y g_qphi en los puntos del perfil."""
         q = np.asarray(q, dtype=float)
         if q.ndim != 1:
             raise ValueError("q debe ser un array unidimensional.")
@@ -70,6 +76,7 @@ class Embedding:
         valores = self._metric_num.evaluar_valores(*coords)
 
         def componente(i, j):
+            """Adapta una componente al tamaño de q, incluidos ceros y valores constantes."""
             indice = self._metric_indices.get((i, j))
 
             if indice is None:
@@ -84,7 +91,11 @@ class Embedding:
         return g_qq, g_phiphi, g_qphi
 
     def _embedding_profile(self, q):
-        """Construye el perfil meridiano del embedding."""
+        """Calcula rho = sqrt(g_phiphi) e integra dz/dq con z inicial igual a cero.
+
+        Se exige una sección espacial sin término cruzado apreciable y un radicando
+        no negativo dentro de la tolerancia de redondeo.
+        """
         q = np.asarray(q, dtype=float)
 
         if q.ndim != 1:
@@ -122,14 +133,17 @@ class Embedding:
         if np.any(radicando < -tolerancia_radicando):
             raise ValueError("El embedding isométrico no existe en todo el intervalo solicitado.")
 
-        radicando[np.abs(radicando) <= tolerancia_radicando] = 0.0
+        radicando[np.abs(radicando) <= tolerancia_radicando] = 0.0  # Suprime el ruido de redondeo.
         dz_dq = np.sqrt(radicando)
         z = cumulative_trapezoid(dz_dq, q, initial=0.0)
 
         return rho, z
 
     def surface(self, qmin, qmax, nq=300, nphi=200, *, power=1.0):
-        """Construye la superficie de revolución del embedding."""
+        """Devuelve las matrices X, Y, Z de forma (nq, nphi) y guarda el perfil para proyectar.
+
+        Con power mayor que uno se concentran muestras cerca de qmin.
+        """
 
         if not np.isfinite(power) or power < 1.0:
             raise ValueError("power debe ser finito y mayor o igual a 1.")
@@ -162,7 +176,11 @@ class Embedding:
         return X, Y, Z
 
     def project(self, resultado, *, return_mask=False):
-        """Proyecta una geodésica obtenida mediante SolverGeodesica."""
+        """Interpola sobre la superficie las muestras de la trayectoria que caen en su dominio.
+
+        Con return_mask=True se devuelve además una máscara sobre la trayectoria
+        original para conservar la correspondencia con el parámetro afín.
+        """
         if not hasattr(self, "_q_profile"):
             raise RuntimeError("Debe construirse la superficie antes de proyectar.")
 
@@ -195,7 +213,7 @@ class Embedding:
         return X, Y, z
 
     def profile(self, q_values):
-        """Interpola el perfil dentro del dominio construido."""
+        """Interpola rho y z en el intervalo cubierto por la última llamada a surface."""
 
         if not hasattr(self, "_q_profile"):
             raise RuntimeError("Debe construirse la superficie antes de evaluar el perfil.")

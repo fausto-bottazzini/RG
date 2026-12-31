@@ -1,3 +1,9 @@
+"""Lentes gravitacionales para métricas estáticas en coordenadas esféricas.
+
+El trazado puede integrar cada rayo o aprovechar la simetría orbital.
+Para animar la vista se reutilizan los rayos y se rota el cielo.
+"""
+
 import argparse
 from pathlib import Path
 import sys
@@ -26,11 +32,11 @@ from Visualizador.RayTracing.background import GridBackground, grilla_esferica
 from Visualizador.RayTracing.render import RayTracingRenderer
 from Visualizador.RayTracing.simetria import trazar_orbital
 
-# Opciones de la escena. La resolución es siempre la del PNG o de cada cuadro del MP4.
+## Opciones de la escena
 METRICA = "schwarzschild"
 FONDO = "cielo"  # cielo, gaia, estrellas, grilla_esferica, grilla
 ANIMAR = False
-RESOLUCION = (2048, 2048)
+RESOLUCION = (2048, 2048)  # Tamaño final del PNG o de cada cuadro del MP4.
 SS = 2  # Muestras por eje. Cada píxel promedia SS² rayos.
 FOV = 57.
 R0 = 35.
@@ -47,8 +53,7 @@ METRICAS = {
     "minkowski": DeSitter(Lambda=0.0),  # Coordenadas esféricas
     "ds": DeSitter(Lambda=1e-4),
     "ads": DeSitter(Lambda=-1e-4),
-    # a=1 mantiene r como radio areal. Para k>0 hace falta R_MAX < 1/sqrt(k).
-    "flrw_cerrado": FLRW(k=5e-5, a=1),
+    "flrw_cerrado": FLRW(k=5e-5, a=1),  # Con k positivo, r_max debe ser menor que 1/√k.
     "flrw_plano": FLRW(k=0, a=1),
     "flrw_abierto": FLRW(k=-5e-5, a=1),
 }
@@ -61,10 +66,9 @@ TEXTURAS = {
 }
 FONDOS = (*TEXTURAS, "grilla_esferica", "grilla")
 
-# El plano y las cosmologías tienen un dominio finito. Para el cielo de un
-# agujero negro importa la dirección asintótica y conviene alejar el escape.
+## Radios de escape y grilla plana
 R_MAX = 100.
-R_MAX_CIELO = 10000.
+R_MAX_CIELO = 10000.  # Para el cielo interesa la dirección asintótica.
 BACKGROUND_DISTANCE = 100.
 BACKGROUND_EXTENT = 60.
 GRID_SPACING = 10.
@@ -72,7 +76,10 @@ RTOL = 1e-9
 ATOL = 1e-11
 
 
+## Cámara y condiciones iniciales
+
 def construir_observador(metrica, r0=R0):
+    """Construye la posición y la tétrada de un observador estático en el ecuador."""
     x0 = np.array([0., r0, np.pi/2, 0.])
     gtt = metrica.numeric("metric").evaluar_componente((0, 0), *x0)
     if not np.isfinite(gtt) or gtt >= 0:
@@ -82,6 +89,7 @@ def construir_observador(metrica, r0=R0):
 
 
 def construir_camara(x0, resolucion=RESOLUCION, fov=FOV):
+    """Apunta la cámara hacia el centro con un campo visual vertical fov en grados."""
     if not 0 < fov < 180:
         raise ValueError("El FOV debe estar entre 0 y 180 grados.")
     return Camara(resolucion, np.radians(fov), x0,
@@ -89,6 +97,7 @@ def construir_camara(x0, resolucion=RESOLUCION, fov=FOV):
 
 
 def construir_rayos(camara, tetrada):
+    """Transforma los rayos locales en filas de posición y vector tangente de ocho componentes."""
     y0 = np.empty((camara.width * camara.height, 8))
     y0[:, :4] = camara.posicion
     y0[:, 4:] = transformar_vector(tetrada, camara.rays_local())
@@ -96,14 +105,16 @@ def construir_rayos(camara, tetrada):
 
 
 def trazar_completo(metrica, camara, tetrada, eventos):
-    """Integra los ocho componentes sin aplicar la reducción orbital."""
+    """Integra los rayos en cuatro dimensiones y trata aparte el paso por un centro regular.
+
+    Para el rayo radial exacto se calcula por cuadratura el tramo hasta el punto
+    antipodal del mismo radio, evitando la singularidad de coordenadas en r = 0.
+    """
     solver = SolverRayTracing(metrica, rtol=RTOL, atol=ATOL)
     y0 = construir_rayos(camara, tetrada)
     cruza_centro = (camara.width % 2 and camara.height % 2
                     and not any(isinstance(e, HorizonEvent) for e in eventos))
     if cruza_centro:
-        # En el centro regular las coordenadas esféricas son singulares.
-        # Saltar hasta el punto antipodal del mismo radio por simetría radial.
         from scipy.integrate import quad_vec
         centro = len(y0)//2
         r0 = camara.posicion[1]
@@ -111,13 +122,14 @@ def trazar_completo(metrica, camara, tetrada, eventos):
         energia = -1 / y0[centro, 4]
 
         def radial(r):
+            """Devuelve los integrandos radiales del tiempo coordenado y del parámetro afín."""
             valores = g.evaluar(0., r, np.pi/2, 0.)
             a, b = -valores[0, 0], valores[1, 1]
             return np.array([-np.sqrt(b/a), np.sqrt(a*b)/energia])
 
         dt, dl = 2 * quad_vec(radial, 0., r0)[0]
         y0[centro, 0] += dt
-        y0[centro, 3] += np.pi
+        y0[centro, 3] += np.pi  # Punto antipodal del mismo radio.
         y0[centro, 5] *= -1
         y0[centro, 6:] = 0.
     resultado = solver.resolver(y0, eventos=eventos, progress=False)
@@ -126,7 +138,10 @@ def trazar_completo(metrica, camara, tetrada, eventos):
     return resultado
 
 
+## Fondo y cortes radiales
+
 def crear_fondo(fondo, textura, giro, fase, credito):
+    """Construye una grilla plana o un cielo esférico con la orientación y el crédito elegidos."""
     if fondo not in FONDOS:
         raise ValueError(f"Fondo desconocido {fondo!r}. Opciones: {', '.join(FONDOS)}")
     if textura is not None and fondo != "cielo":
@@ -147,6 +162,7 @@ def crear_fondo(fondo, textura, giro, fase, credito):
 
 
 def eventos_radiales(metrica, r0, r_max, r_stop, fondo):
+    """Fija el radio de escape según el fondo y añade el corte interior cuando corresponde."""
     if r_max is None:
         if isinstance(fondo, GridBackground):
             r_max = min(R_MAX, fondo.distance)
@@ -164,6 +180,7 @@ def eventos_radiales(metrica, r0, r_max, r_stop, fondo):
 
 
 def validar_salida(resolucion, ss, animar, fps, segundos, save):
+    """Comprueba resolución, sobremuestreo y duración y devuelve la cantidad de cuadros."""
     if len(resolucion) != 2 or any(type(d) is not int or d < 2 for d in resolucion):
         raise ValueError("La resolución debe tener dos enteros de al menos 2.")
     if type(ss) is not int or ss < 1:
@@ -182,7 +199,15 @@ def main(save=False, show=True, *, simetria=True, metrica=METRICA,
          textura=None, resolucion=RESOLUCION, fov=FOV, ss=SS,
          giro=None, fase=None, fps=FPS, segundos=SEGUNDOS, credito=None,
          hilos_ffmpeg=HILOS_FFMPEG, devolver=True):
-    """Guardar tiene prioridad sobre mostrar. Con devolver=True devuelve imagen y rayos."""
+    """Traza una imagen o una vuelta completa de la cámara a radio fijo.
+
+    resolucion indica el tamaño final (ancho, alto). Cada píxel promedia ss²
+    muestras. Con simetria=True se aplica la reducción orbital. La animación
+    requiere un fondo esférico y reutiliza las direcciones de escape.
+
+    Guardar tiene prioridad sobre mostrar. Con devolver=True se devuelven la
+    primera imagen RGB en [0, 1] y los datos del trazado.
+    """
     if isinstance(metrica, str):
         clave = metrica
         if clave not in METRICAS:
@@ -222,8 +247,7 @@ def main(save=False, show=True, *, simetria=True, metrica=METRICA,
         generar = preparar_cuadros(escena, resultado, camara, ss, n)
         del escena
         if not devolver:
-            # El mapa UV ya contiene todo lo que necesita la animación.
-            del resultado
+            del resultado  # La animación solo necesita el mapa UV.
         if animar and not devolver:
             cuadro = generar
         else:

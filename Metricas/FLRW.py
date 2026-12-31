@@ -1,3 +1,5 @@
+"""Cosmologías homogéneas e isótropas en tiempo cósmico y coordenadas comóviles."""
+
 import sympy as sp
 
 from Tensores.metrica import Metrica
@@ -5,18 +7,17 @@ from Tensores.tensor import Tensor
 
 
 class FLRW(Metrica):
-    """
-    Métrica de Friedmann-Lemaître-Robertson-Walker.
+    """Métrica de Friedmann–Lemaître–Robertson–Walker.
 
-    k = +1    geometría cerrada
-    k =  0    geometría plana
-    k = -1    geometría abierta
-
-    a puede ser una constante, una función de t
-    o None para mantener el factor de escala simbólico.
+    El signo de k distingue las secciones espaciales cerradas, planas y abiertas.
+    El factor a(t) determina cómo evolucionan sus distancias propias.
     """
 
     def __init__(self, k=0, a=None):
+        """Define k y acepta a como constante, expresión o función de t.
+
+        Con a=None se conserva una función simbólica para calcular derivadas.
+        """
         super().__init__()
         self.coords = sp.symbols("t r theta phi", real=True)
         t = self.coords[0]
@@ -35,6 +36,7 @@ class FLRW(Metrica):
         self.params["a"] = a
 
     def tensor_metrico(self):
+        """Construye g en (t, r, theta, phi) con el factor a(t)² en el bloque espacial."""
         k = self.params["k"]
         a = self.params["a"]
 

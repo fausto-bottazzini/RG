@@ -1,3 +1,5 @@
+"""Preparación, integración y exportación de escenas de embedding ecuatorial."""
+
 from pathlib import Path
 
 import numpy as np
@@ -12,16 +14,17 @@ from Visualizador.escena import EscenaEmbedding
 
 SALIDA = Path(__file__).resolve().parents[1] / "graficos"
 
-MALLA_PREVIEW =   (32, 48)      # (20, 32)
+MALLA_PREVIEW =   (32, 48)  # Resolución de la malla en la vista previa.
 MALLA_COMPARACION = (13, 25)
 
 FPS = 30
 BLIT = True
 
 def limite_radial(r_limite, sentido):
-    """Evento de detención en una coordenada radial."""
+    """Crea un evento terminal para cruces crecientes (+1) o decrecientes (-1) de r_limite."""
 
     def evento(lam, y):
+        """Devuelve la distancia radial con signo cuya raíz detiene la integración."""
         return y[1] - r_limite
 
     evento.terminal = True
@@ -31,14 +34,18 @@ def limite_radial(r_limite, sentido):
 
 
 def crear_escena(metrica, rmin, rmax, *, power=4, signo_z=1, t0=0.0, **vista):
-    """Construye un embedding ecuatorial y su escena."""
+    """Fija t = t0 y theta = pi/2 y construye la escena entre rmin y rmax."""
     vista.setdefault("figsize", (9, 7))
     embedding = Embedding(metrica, fijas={0: t0, 2: np.pi / 2}, signo_z=signo_z)
     return EscenaEmbedding(embedding, rmin, rmax, power=power, **vista)
 
 
 def agregar_geodesicas(escena, datos, *, tipo, lambda_max, **estilo):
-    """Integra y agrega un conjunto de geodésicas ecuatoriales."""
+    """Normaliza e integra las condiciones (r, dr/dλ, dphi/dλ, nombre) de cada curva.
+
+    La integración termina al salir del dominio de la superficie o alcanzar
+    lambda_max. Las trayectorias se incorporan a la escena recibida.
+    """
 
     metrica = escena.embedding.metrica
     solver = SolverGeodesica(metrica)
@@ -64,7 +71,7 @@ def agregar_geodesicas(escena, datos, *, tipo, lambda_max, **estilo):
 
 
 def finalizar(fig, nombre, *, anim=None, save=False, show=True):
-    """Guarda y muestra una figura o animación."""
+    """Exporta PNG o MP4 según haya animación y devuelve el par (figura, animación)."""
 
     if save:
         SALIDA.mkdir(parents=True, exist_ok=True)
@@ -86,7 +93,7 @@ def finalizar(fig, nombre, *, anim=None, save=False, show=True):
 
 
 def presentar(escena, nombre, *, ani=False, save=False, show=True, frames=600, estela=50, elev=30, azim=-55, alpha=0.7):
-    """Representación visual común para los embeddings."""
+    """Configura la cámara y la malla para una vista estática o animada de las trayectorias."""
 
     fig, ax = escena.ensure_axes()
     fig.patch.set_facecolor("black")

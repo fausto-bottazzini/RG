@@ -1,3 +1,5 @@
+"""Comparación de secciones espaciales con la misma escala en todos los paneles."""
+
 from pathlib import Path
 import sys
 
@@ -18,15 +20,16 @@ from Metricas.kerr import Kerr
 from Plots.Embedding._common import (crear_escena, finalizar, MALLA_COMPARACION, FPS)
 
 
-# Comparación de superficies
+## Comparación de superficies
 
 def comparar(casos, nombre, *, rmax=10.0, t0=0.0, evolucion=None, save=False, show=True):
-    """Compara embeddings con una escala espacial común."""
+    """Dibuja los casos en paralelo y, si hay evolución, escala cada malla con a(t)/a(t0)."""
 
     fig = plt.figure(figsize=(5 * len(casos), 5), facecolor="#0b101b")
     fig.subplots_adjust(left=0, right=1, top=0.90, bottom=0.07, wspace=0)
 
     def preparar(titulo, metrica, rmin, power, signo_z=1):
+        """Construye una escena con el intervalo radial y la signatura del panel."""
         escena = crear_escena(metrica, rmin, rmax, power=power, signo_z=signo_z, t0=t0, nq=160, nphi=96, cmap="inferno_r")
         return titulo, escena
 
@@ -50,13 +53,13 @@ def comparar(casos, nombre, *, rmax=10.0, t0=0.0, evolucion=None, save=False, sh
     for i, (titulo, escena) in enumerate(escenas, 1):
         ax = fig.add_subplot(1, len(casos), i, projection="3d", facecolor=fig.get_facecolor())
 
-        # Superficie estática
+        ## Superficie estática
 
         if evolucion is None or len(tiempos) == 1:
             escena.draw(ax=ax, show=False, title=None, show_legend=False, elev=26, azim=-55, surface_alpha=0.94, malla=None if save else MALLA_COMPARACION)
             ax.plot_wireframe(*escena.build_surface(), rstride=10, cstride=8, linewidth=0.35, color="white", alpha=0.28)
 
-        # Superficie dinámica
+        ## Superficie dinámica
 
         else:
             ax.view_init(elev=26, azim=-55)
@@ -72,16 +75,17 @@ def comparar(casos, nombre, *, rmax=10.0, t0=0.0, evolucion=None, save=False, sh
             caras = np.stack((P[:-1, :-1], P[:-1, 1:], P[1:, 1:], P[1:, :-1]), axis=2)
             superficies.append((superficie, caras.reshape(-1, 4, 3)))
 
-        # Escala común
+        ## Escala común
         ax.set(xlim=(-radio, radio), ylim=(-radio, radio), zlim=(0, altura))
         ax.set_box_aspect((2 * radio, 2 * radio, altura), zoom=1.15)
         ax.set_axis_off()
         ax.set_title(titulo, color="white", fontsize=14)
 
-    # Evolución temporal
+    ## Evolución temporal
 
     if evolucion is not None:
         def actualizar(j):
+            """Actualiza las superficies y el rótulo temporal del cuadro j."""
             for superficie, caras in superficies:
                 superficie.set_verts(caras * factores[j])
 
@@ -95,9 +99,10 @@ def comparar(casos, nombre, *, rmax=10.0, t0=0.0, evolucion=None, save=False, sh
     return finalizar(fig, nombre, anim=anim, save=save, show=show)
 
 
-# Diferentes métricas
+## Diferentes métricas
 
 def metricas(**opciones):
+    """Compara Schwarzschild, Reissner–Nordström y Hayward con la misma masa."""
     casos = [
         ("Schwarzschild", Schwarzschild(1.0), 2.001, 4), 
         ("Reissner–Nordström · Q = 0.8",ReissnerNordstrom(1.0, 0.8), 1.601, 4),
@@ -106,9 +111,10 @@ def metricas(**opciones):
     return comparar(casos, "comparacion_metricas", **opciones)
 
 
-# Hayward
+## Hayward
 
 def hayward(**opciones):
+    """Muestra cómo cambia la sección de Hayward al variar la escala del núcleo."""
     casos = [
         ("ℓ = 0", Hayward(1.0, 0.0), 2.001, 4),
         ("ℓ = 0.6", Hayward(1.0, 0.6), 1.77125, 4),
@@ -118,18 +124,23 @@ def hayward(**opciones):
     return comparar(casos, "comparacion_hayward", **opciones)
 
 
-# Kerr
+## Kerr
 
 def kerr(**opciones):
+    """Compara secciones ecuatoriales de Kerr para tres valores del giro."""
     casos = [(f"a = {a}", Kerr(1.0, a), 1 + np.sqrt(1 - a**2) + 0.001, 4) for a in (0.0, 0.7, 0.99)]
 
     return comparar(casos, "comparacion_kerr", **opciones)
 
 
-# Geometrías FLRW
+## Geometrías FLRW
 
 def flrw(t0=0.0, *, a=lambda t: 1 + t / 10, ani=False, tf=10.0, frames=180, save=False, show=True):
-    """Compara la geometría cerrada, plana y abierta."""
+    """Compara las tres curvaturas espaciales de FLRW con el mismo factor de escala.
+
+    Con ani=True se muestrea a(t) entre t0 y tf. Sus valores deben ser finitos
+    y positivos en todos los cuadros.
+    """
 
     casos = [
         ("Cerrado  (k = +1)", FLRW(1, a), 0.001, 1, 1),
@@ -149,7 +160,7 @@ def flrw(t0=0.0, *, a=lambda t: 1 + t / 10, ani=False, tf=10.0, frames=180, save
     return comparar(casos, "comparacion_flrw", rmax=0.95, t0=t0, evolucion=(tiempos, valores), save=save, show=show)
 
 
-# Visualización
+## Visualización
 
 if __name__ == "__main__":
 

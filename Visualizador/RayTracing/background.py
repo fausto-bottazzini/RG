@@ -1,33 +1,21 @@
+"""Fondos de grilla plana y esférica con una escala de grises compartida."""
+
 import numpy as np
 
 class Background:
-    """Interfaz para un fondo muestreable por posición/dirección."""
+    """Interfaz de muestreo del fondo en los puntos alcanzados por los rayos."""
 
     def sample(self, position, direction):
-        """
-        Parameters
-        ----------
-        position : ndarray, shape (N, 3)
-            Punto de intersección del rayo con la superficie/fondo.
+        """Devuelve una fila RGB en [0, 1] por rayo.
 
-        direction : ndarray, shape (N, 3)
-            Dirección de propagación del rayo.
-
-        Returns
-        -------
-        colors : ndarray, shape (N, 3)
-            RGB en [0, 1].
+        position y direction tienen forma (N, 3) y contienen los puntos de
+        intersección y las direcciones de propagación, respectivamente.
         """
         raise NotImplementedError
 
 
 class GridBackground(Background):
-    """
-    Fondo plano cuadriculado.
-
-    El fondo se considera el plano x = -distance.
-    Las coordenadas (y, z) sobre ese plano generan la cuadrícula.
-    """
+    """Grilla en el plano x = -distance con líneas definidas sobre las coordenadas y, z."""
 
     def __init__(self, *, distance=100.0,
                 extent=60.0, spacing=10.0,
@@ -35,6 +23,7 @@ class GridBackground(Background):
                 background_value=0.04,
                 subgrid=True, subspacing=None, subline_value=0.25,
                 tolerance=0.035):
+        """Configura la extensión, la separación y el brillo de las líneas y subdivisiones."""
 
         self.distance = float(distance)
         self.extent = float(extent)
@@ -69,11 +58,12 @@ class GridBackground(Background):
             raise ValueError("linewidth y tolerance deben ser positivos.")
 
     def _lineas(self, eje, paso):
+        """Selecciona las muestras cercanas al centro de cada intervalo de longitud paso."""
         distancia = np.abs(np.remainder(eje, paso) - 0.5 * paso)
         return distancia <= self.tolerance * self.linewidth * paso
 
     def _patron(self, y, z, *, panorama=False):
-        """Los dos fondos comparten grosores, niveles de gris y subdivisiones."""
+        """Combina grilla principal y secundaria y convierte a ocho bits para el panorama."""
         niveles = np.array([self.background_value, self.subline_value, self.line_value])
         if panorama:
             niveles = np.rint(np.clip(niveles, 0., 1.) * 255).astype(np.uint8)
@@ -86,6 +76,7 @@ class GridBackground(Background):
         return valores
 
     def sample(self, position, direction):
+        """Muestrea la grilla en el plano y asigna el color de fondo fuera de sus límites."""
         position = np.asarray(position, dtype=float)
         if position.ndim != 2 or position.shape[1] != 3:
             raise ValueError("position debe tener forma (N, 3).")
@@ -96,7 +87,7 @@ class GridBackground(Background):
         return np.repeat(valores[:, None], 3, axis=1)
 
     def panorama(self, ancho=5400):
-        """Grilla de 360° × 180°. La separación se expresa en grados."""
+        """Crea un panorama RGB de 360° por 180° con separación angular en grados."""
         alto = ancho // 2
         lon = (np.arange(ancho) + 0.5) * (360 / ancho) - 180
         lat = (np.arange(alto) + 0.5) * (180 / alto) - 90
@@ -105,4 +96,5 @@ class GridBackground(Background):
 
 
 def grilla_esferica():
+    """Genera la textura esférica con líneas principales separadas cinco grados."""
     return GridBackground(spacing=5.).panorama()

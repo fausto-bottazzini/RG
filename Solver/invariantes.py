@@ -1,3 +1,5 @@
+"""Normalización de vectores tangentes y control de invariantes a lo largo de geodésicas."""
+
 import numpy as np
 import sympy as sp
 
@@ -5,12 +7,14 @@ from Metricas.FLRW import FLRW
 from Metricas.kerr import Kerr
 
 class Invariantes:
-    """
-    Cantidades conservadas y diagnóstico de geodesica.
-        y = (x^mu, u^mu)
+    """Evalúa la norma, la energía, el momento angular y la constante de Carter.
+
+    El estado y concatena posición y vector tangente. La conservación de cada
+    cantidad depende de las simetrías de la métrica.
     """
 
     def __init__(self, metrica):
+        """Prepara la métrica numérica e identifica los modelos FLRW con expansión variable."""
         self.metrica = metrica
         self.dim = metrica.g.dim
         self._metric_num = metrica.numeric("metric")
@@ -26,7 +30,7 @@ class Invariantes:
             self._a_variable = a.has(t)
 
     def _metric_matrix(self, coords):
-        """Evalua la metrica y reconstruye la matriz densa."""
+        """Reconstruye la matriz métrica densa a partir de sus componentes no nulas."""
         valores = self._metric_num.evaluar_valores(*coords)
         g = np.zeros((self.dim, self.dim), dtype=float)
         for idx, valor in zip(self._metric_num.indices, valores):
@@ -34,10 +38,11 @@ class Invariantes:
         return g
 
     def _momento_covariante(self, g, u):
+        """Baja el índice del vector tangente para obtener p_μ = g_μν u^ν."""
         return g @ u
 
     def evaluar(self, y):
-        """Evalua los diagnósticos principales. U^2, E, L, Q."""
+        """Devuelve los diagnósticos de un estado y usa NaN si Carter no corresponde."""
         y = np.asarray(y, dtype=float)
         coords = y[:self.dim]
         u = y[self.dim:]
@@ -50,11 +55,11 @@ class Invariantes:
         return {"norma": norma, "energia": energia, "momento_angular": momento_angular, "carter": carter}
 
     def norma(self, y):
-        """Calcula u^2"""
+        """Calcula la contracción del vector tangente consigo mismo."""
         return self.evaluar(y)["norma"]
 
     def killing(self, y, vector):
-        """Cantidad conservada asociada a un vector de killing."""
+        """Calcula p_μ ξ^μ, constante si ξ es un vector de Killing."""
         y = np.asarray(y, dtype=float)
         coords = y[:self.dim]
         u = y[self.dim:]
@@ -63,11 +68,11 @@ class Invariantes:
         return np.einsum("ij,i,j->", g, xi, u)
 
     def energia(self, y):
-        """Energia asociada al killing temporal."""
+        """Devuelve -p_t, que se conserva si la métrica es estacionaria."""
         return self.evaluar(y)["energia"]
 
     def momento_angular(self, y, indice=3):
-        """Cantidad conservada asociada a una coordenada cíclica, phi = x^3."""
+        """Devuelve el momento covariante de la coordenada indicada, por defecto p_phi."""
         y = np.asarray(y, dtype=float)
         coords = y[:self.dim]
         u = y[self.dim:]
@@ -75,7 +80,7 @@ class Invariantes:
         return np.dot(g[indice], u)
 
     def _carter(self, coords, p, norma, energia, momento_angular):
-        """Constante de Carter para Kerr en coords de Boyer-Lindquist."""
+        """Evalúa Q en coordenadas de Boyer–Lindquist para Kerr."""
         if not isinstance(self.metrica, Kerr):
             return np.nan
         a = float(self.metrica.params["a"])
@@ -87,7 +92,11 @@ class Invariantes:
         return (p_theta**2 + cos_theta**2 * (a**2 * (mu2 - energia**2) + momento_angular**2 / sin_theta**2))
 
     def trayectoria(self, resultado):
-        """Evalúa las invariantes sobre toda la trayectoria."""
+        """Agrupa los diagnósticos por cantidad y por muestra del parámetro afín.
+
+        Para rayos nulos en FLRW con energía inicial distinta de cero se incluye
+        aE, el producto conservado del factor de escala por la energía.
+        """
         estados = resultado.y.T
         n = len(estados)
         norma = np.empty(n, dtype=float)
@@ -112,7 +121,10 @@ class Invariantes:
         return datos
     
     def errores(self, resultado):
-        """Calcula la desviación de cada cantidad conservada."""
+        """Calcula las desviaciones absolutas y relativas respecto del estado inicial.
+
+        En FLRW con a(t) variable se excluye la energía del control de conservación.
+        """
         datos = self.trayectoria(resultado)
         errores = {}
         
@@ -137,17 +149,18 @@ class Invariantes:
         return errores
 
 class Condiciones:
-    """Construcción y validación de condiciones iniciales."""
+    """Construye y valida vectores tangentes temporales, nulos o espaciales."""
     TIPOS = {"timelike": -1.0, "null": 0.0, "spacelike": 1.0}
 
     def __init__(self, metrica):
+        """Asocia los índices de la métrica con sus posiciones en el vector de valores."""
         self.metrica = metrica
         self.dim = len(metrica.coords)
         self._metric_num = metrica.numeric("metric")
         self._metric_indices = {indice: i for i, indice in enumerate(self._metric_num.indices)}
 
     def _vector_metric(self, x):
-        """Evalua la metrica en las coordenadas x."""
+        """Evalúa las componentes almacenadas de la métrica en x."""
         x = np.asarray(x, dtype=float)
         if x.shape != (self.dim,):
             raise ValueError(f"x debe tener dimension {self.dim}.")
@@ -156,7 +169,7 @@ class Condiciones:
         return valores
 
     def normalizacion(self, x, u):
-        """Calcula U^2."""
+        """Calcula g_μν u^μ u^ν sin construir una matriz densa."""
         x = np.asarray(x, dtype=float)
         u = np.asarray(u, dtype=float)
 
@@ -174,7 +187,7 @@ class Condiciones:
         return float(norma)
 
     def validar(self, x, u, tipo = "timelike", atol=1e-10, rtol=1e-10):
-        """Comprueba si las condiciones iniciales cumplen la normalización."""
+        """Compara la norma con la requerida y devuelve el valor, el error y el resultado."""
         if tipo not in self.TIPOS:
             raise ValueError(f"Tipo desconocido: {tipo}. Usar uno de {tuple(self.TIPOS)}.")
 
@@ -187,14 +200,19 @@ class Condiciones:
         return {"cumple": cumple, "tipo": tipo, "objetivo": objetivo, "valor": valor, "error": error}
 
     def _metric_component(self, valores, mu, nu):
-        """Devuelve g mu nu a partir de los valores numéricos sparse."""
+        """Busca g_μν entre las componentes almacenadas y devuelve cero si está ausente."""
         posicion = self._metric_indices.get((mu,nu))
         if posicion is None:
             return 0.0
         return valores[posicion]
 
     def normalizar(self, x, u, tipo = "timelike", componente=0, signo=None):
-        """Ajusta una única componente de la velocidad inicial para satisfacer U^2."""
+        """Resuelve la normalización para una componente y devuelve una copia de u.
+
+        tipo selecciona la norma objetivo. componente indica la incógnita, por defecto
+        la temporal. signo permite elegir una rama de la ecuación cuadrática.
+        Sin signo explícito se prefiere una solución no negativa.
+        """
 
         if tipo not in self.TIPOS:
             raise ValueError(f"Tipo desconocido: {tipo}. Usar uno de {tuple(self.TIPOS)}.")
@@ -235,7 +253,7 @@ class Condiciones:
 
         if discriminante < -tolerancia:
             raise ValueError("No existe una solucion real para la componente solicitada con las condiciones dadas.")
-        discriminante = max(discriminante, 0.0)
+        discriminante = max(discriminante, 0.0)  # Absorbe el redondeo cerca de una raíz doble.
         raiz = np.sqrt(discriminante)
         soluciones = ((-B + raiz) / (2.0 * A), (-B - raiz) / (2.0 * A))
 

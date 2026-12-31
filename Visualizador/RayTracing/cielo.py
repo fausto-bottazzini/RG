@@ -1,4 +1,5 @@
 """Proyección esférica y reproducción de una vuelta a radio fijo."""
+
 from pathlib import Path
 from time import perf_counter
 import numpy as np
@@ -10,18 +11,18 @@ from Visualizador.RayTracing.render import RayTracingRenderer
 
 
 def coordenadas_cielo(status, direccion, forma, giro=0.0):
-    """Longitud y colatitud en vueltas. Los píxeles capturados tienen U negativa.
+    """Convierte las direcciones de escape en coordenadas normalizadas del panorama.
 
-    Para la base local de lensing, el centro apunta hacia -X, la derecha
-    hacia +Z y la fila creciente hacia +Y. giro rota el encuadre en radianes.
+    U recorre una vuelta en longitud y V la colatitud dividida por pi. Una U
+    negativa marca captura. En la base de lensing, el centro apunta hacia -X,
+    la derecha hacia +Z y las filas crecen hacia +Y. giro se mide en radianes.
     """
     c, s = np.cos(giro), np.sin(giro)
     if not np.isin(status, (STATUS_ESCAPE, STATUS_HORIZON)).all():
         raise ValueError("Hay rayos sin resolver o eventos incompatibles con el cielo.")
     uv = np.full((status.size, 2), -1., dtype=np.float32)
     inicio = 0
-    # Acotar la memoria de los temporales al renderizar con sobremuestreo.
-    for i in range(0, status.size, 262144):
+    for i in range(0, status.size, 262144):  # Limita los temporales del sobremuestreo.
         bloque = uv[i:i+262144]
         escape = status[i:i+len(bloque)] == STATUS_ESCAPE
         fin = inicio + np.count_nonzero(escape)
@@ -74,17 +75,18 @@ def muestrear_cielo(textura, uv, vueltas, ss):
 
 
 class Cielo:
-    """Panorama 2:1. Los ángulos públicos se expresan en grados."""
+    """Panorama cilíndrico equidistante 2:1 con giro y fase en grados."""
+
     def __init__(self, textura, *, giro=24., fase=0., credito=None):
+        """Carga una textura RGB de ocho bits y determina el crédito de los fondos incluidos."""
         if isinstance(textura, np.ndarray):
             self.textura = textura
         else:
             ruta = Path(textura)
             with Image.open(ruta) as im:
                 self.textura = np.array(im.convert("RGB"))
-            # https://www.eso.org/public/images/eso0932a/ · CC BY 4.0
             if ruta.stem.lower() == "eso0932a":
-                credito = "Cielo: ESO/S. Brunier"
+                credito = "Cielo: ESO/S. Brunier"  # https://www.eso.org/public/images/eso0932a/ · CC BY 4.0
             elif ruta.stem.lower() in ("starmap_2020_4k", "hiptyc_2020_4k"):
                 credito = "NASA SVS / Ernie Wright"
         if (self.textura.ndim != 3 or self.textura.shape[2] != 3
@@ -98,10 +100,15 @@ class Cielo:
         self.credito = credito
 
     def proyectar(self, status, direccion, forma):
+        """Asocia los escapes con sus píxeles y construye el mapa de coordenadas del cielo."""
         return coordenadas_cielo(status, direccion, forma, self.giro)
 
     def cuadros(self, uv, *, ss=1, n=1):
-        """Devuelve una función de índice de cuadro. n=1 conserva la textura original."""
+        """Devuelve un generador de n cuadros para una vuelta completa a partir del mapa uv.
+
+        Con n = 1 se usa la textura sin filtrado temporal. ss indica el número de
+        muestras por eje que se promedian para obtener cada píxel.
+        """
         from scipy.ndimage import uniform_filter1d
         if ss < 1 or n < 1 or uv.shape[0] % ss or uv.shape[1] % ss:
             raise ValueError("Revisá el número de cuadros y el sobremuestreo.")
@@ -113,13 +120,16 @@ class Cielo:
         fase = self.fase
 
         def cuadro(i):
+            """Desplaza la longitud según la fase del cuadro y muestrea el panorama."""
             return muestrear_cielo(cielo, uv, fase + (i % n)/n, ss)
 
         return cuadro
 
 
+## Créditos y composición
+
 def rotulo(resolucion, texto):
-    """Crédito legible sobre el render, sin intervenir el mapa de rayos."""
+    """Prepara una función que coloca el crédito sobre la imagen ya proyectada."""
     from matplotlib.font_manager import findfont
     if not texto:
         return lambda rgb: rgb
@@ -140,6 +150,7 @@ def rotulo(resolucion, texto):
     alfa = rgba[:, :, 3:]/255.
 
     def aplicar(rgb):
+        """Mezcla el rótulo con la esquina inferior izquierda del arreglo RGB recibido."""
         margen = min(lado//50, w-ancho, h-alto)
         y = h-alto-margen
         bloque = rgb[y:y+alto, margen:margen+ancho]
@@ -149,6 +160,7 @@ def rotulo(resolucion, texto):
 
 
 def preparar_cuadros(cielo, resultado, camara, ss, n):
+    """Calcula el mapa angular una vez y devuelve un generador de cuadros con crédito."""
     _, direccion = RayTracingRenderer.escapes(resultado, posiciones=False)
     uv = cielo.proyectar(resultado.status, direccion, camara.shape)
     resolucion = (camara.width//ss, camara.height//ss)
@@ -157,7 +169,13 @@ def preparar_cuadros(cielo, resultado, camara, ss, n):
     return lambda i: firmar(generar(i))
 
 
+## Exportación y vista previa
+
 def guardar_video(destino, cuadro, resolucion, fps, n, *, hilos=2):
+    """Envía n cuadros RGB a FFmpeg a medida que se generan para escribir un MP4.
+
+    La resolución se expresa como (ancho, alto). hilos controla el codificador H.264.
+    """
     import imageio_ffmpeg as ffmpeg
     if any(x % 2 for x in resolucion):
         raise ValueError("El MP4 requiere ancho y alto pares.")
@@ -191,6 +209,7 @@ def guardar_video(destino, cuadro, resolucion, fps, n, *, hilos=2):
 
 
 def mostrar_cuadros(cuadro, n, fps, titulo):
+    """Reproduce la secuencia en una ventana respetando la duración fijada por n y fps."""
     import matplotlib.pyplot as plt
     from matplotlib.animation import FuncAnimation
     fig, ax = plt.subplots(figsize=(8, 8))
@@ -202,7 +221,7 @@ def mostrar_cuadros(cuadro, n, fps, titulo):
         inicio = perf_counter()
 
         def actualizar(_):
-            # Mantener la duración de la vuelta si la ventana dibuja a menos fps.
+            """Elige el cuadro por tiempo transcurrido para compensar demoras de dibujo."""
             imagen.set_data(cuadro(int((perf_counter()-inicio)*fps) % n))
             return (imagen,)
         fig.animacion = FuncAnimation(fig, actualizar, interval=1000/fps,

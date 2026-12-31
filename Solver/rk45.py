@@ -1,3 +1,5 @@
+"""Etapas de Dormand–Prince 5(4) compiladas con Numba a partir de los coeficientes de SciPy."""
+
 from functools import lru_cache
 
 import numpy as np
@@ -15,17 +17,16 @@ _B4 = _A[-1] + RK45.E
 
 @lru_cache(maxsize=16)
 def compilar_rk45(variables, aceleraciones):
-    """Reutiliza el paso compilado para las mismas ecuaciones en este proceso."""
+    """Compila el paso RK45 y lo reutiliza mientras las ecuaciones sean las mismas."""
 
     dim = len(aceleraciones)
 
-    # Numba necesita componentes del mismo tipo,
-    # incluso para aceleraciones nulas.
-    expr = tuple(sp.Float(a) if a.is_Number else a for a in aceleraciones)
+    expr = tuple(sp.Float(a) if a.is_Number else a for a in aceleraciones)  # Numba requiere tipos uniformes.
     aceleracion = njit(error_model="numpy")(sp.lambdify([variables], expr, "math", cse=True))
 
     @njit(error_model="numpy")
     def derivada(y, out):
+        """Escribe en out las velocidades y aceleraciones correspondientes al estado y."""
         a = aceleracion(y)
 
         for j in range(dim):
@@ -34,10 +35,14 @@ def compilar_rk45(variables, aceleraciones):
 
     @njit(error_model="numpy")
     def paso(y, h, atol, rtol, k1, k7, y5, error):
+        """Avanza cada rayo con su paso y estima el error normalizado entre órdenes cinco y cuatro.
+
+        Guarda los estados de quinto orden en y5 y las derivadas de los extremos
+        en k1 y k7 para que el integrador pueda interpolar los eventos.
+        """
         n = 2 * dim
 
-        # Las etapas intermedias se reutilizan de un rayo al siguiente.
-        k = np.empty((_ETAPAS, n))
+        k = np.empty((_ETAPAS, n))  # Las etapas se reutilizan entre rayos.
         etapa = np.empty(n)
 
         for i in range(len(y)):

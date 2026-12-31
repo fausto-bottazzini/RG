@@ -1,15 +1,19 @@
+"""Derivadas parciales simbólicas con la coordenada de derivación en el último índice."""
+
 import sympy as sp
 from Tensores.tensor import Tensor
 
 class DerivadasMetrica(Tensor):
-    """Calculo de las derivadas parciales no nulas del tensor metrico"""
+    """Tensor de componentes dg[i, j, k] = ∂_k g_ij."""
 
     def __init__(self, metrica):
+        """Reserva tres índices y deriva las componentes de la métrica."""
         super().__init__(rank=3, dim=len(metrica.coords))
         self.metrica = metrica
         self.compute()
 
     def compute(self):
+        """Deriva respecto de las coordenadas presentes y conserva la simetría de g."""
         coords = self.metrica.coords
 
         for (i,j), gij in self.metrica.g.items():
@@ -30,14 +34,16 @@ class DerivadasMetrica(Tensor):
 
 
 class DerivadasChristoffel(Tensor):
-    """Calculo de las derivadas parciales no nulas de los simbolos de Christoffel"""
+    """Derivadas de la conexión en el orden dGamma[mu, nu, lam, alpha] = ∂_alpha Γ^μ_νλ."""
 
     def __init__(self, metrica):
+        """Prepara las derivadas necesarias para construir la curvatura."""
         super().__init__(rank=4, dim=len(metrica.coords))
         self.metrica = metrica
         self.compute()
 
     def compute(self):
+        """Deriva cada símbolo de Christoffel solo respecto de sus coordenadas explícitas."""
         coords = self.metrica.coords
         Gamma = self.metrica.christoffel()
 

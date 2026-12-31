@@ -4,13 +4,15 @@
 
 Una escena 3D muestra posiciones elegidas por quien dibuja. Una imagen de cámara reúne luz que llega a un observador. Esta diferencia se aprecia al comparar las partículas de abajo con el [disco de acreción de la portada](../Plots/RayTracing/README.md#disco-de-acreción). En la escena se puede seguir un punto por su órbita. En la imagen óptica, el mismo emisor puede aparecer en varias posiciones.
 
-![Vista oblicua de 1800 partículas alrededor de la malla del horizonte de Kerr](../Plots/graficos/kerr_particulas.webp)
+<p align="center">
+  <img src="../Plots/graficos/portada/kerr_particulas.webp" alt="Vista oblicua de 1800 partículas alrededor de la malla del horizonte de Kerr">
+</p>
 
-**Kerr, $a=0.9$.** El giro de los meridianos marca la velocidad angular del horizonte $\Omega_H=a/(2r_+)$ para $M=1$. La malla sirve como referencia visual. El horizonte carece de marcas materiales.
+> *Kerr, $`a=0.9`$. El giro de los meridianos marca la velocidad angular del horizonte $`\Omega_H=a/(2r_+)`$ para $`M=1`$. La malla sirve como referencia visual. El horizonte carece de marcas materiales.*
 
 ## Superficies y trayectorias
 
-[`embedding.py`](embedding.py) implementa la construcción de [superficies de revolución](../Plots/Embedding/README.md#del-tensor-a-la-superficie). `surface` genera las matrices $X,Y,Z$ y almacena el perfil radial. `project` selecciona los puntos de la geodésica dentro del dominio e interpola el perfil para obtener sus posiciones en la superficie.
+[`embedding.py`](embedding.py) implementa la construcción de [superficies de revolución](../Plots/Embedding/README.md#del-tensor-a-la-superficie). `surface` genera las matrices $`X,Y,Z`$ y almacena el perfil radial. `project` selecciona los puntos de la geodésica dentro del dominio e interpola el perfil para obtener sus posiciones en la superficie.
 
 [`escena.py`](escena.py) organiza la figura de Matplotlib con `EscenaEmbedding`.
 
@@ -25,13 +27,15 @@ La interpolación usa PCHIP cuando hay al menos tres muestras y es lineal con do
 
 ## Órbitas fuera del plano ecuatorial
 
-[`geodesicas_kerr.py`](../Plots/geodesicas_kerr.py) usa coordenadas cartesianas oblatas para mostrar la evolución de $\theta$ además de $r$ y $\phi$.
+[`geodesicas_kerr.py`](../Plots/geodesicas_kerr.py) usa coordenadas cartesianas oblatas para mostrar la evolución de $`\theta`$ además de $`r`$ y $`\phi`$.
 
-$$
-X=\sqrt{r^2+a^2}\sin\theta\cos\phi,\quad
-Y=\sqrt{r^2+a^2}\sin\theta\sin\phi,\quad
-Z=r\cos\theta.
-$$
+```math
+\begin{aligned}
+X &= \sqrt{r^2+a^2}\sin\theta\cos\phi,\\
+Y &= \sqrt{r^2+a^2}\sin\theta\sin\phi,\\
+Z &= r\cos\theta.
+\end{aligned}
+```
 
 Es una representación de coordenadas. Las distancias euclídeas en esta vista no miden distancias propias. La ocultación se calcula en proyección ortográfica contra el esferoide central.
 
@@ -61,7 +65,7 @@ La ruta óptica parte de un sensor y termina en un arreglo RGB. Las decisiones d
 | [background.py](RayTracing/background.py) | Define la grilla plana y genera un panorama de meridianos y paralelos con el mismo estilo. |
 | [cielo.py](RayTracing/cielo.py) | Convierte direcciones en longitudes y colatitudes, interpola el panorama, agrega los créditos y gestiona la reproducción y el video. |
 
-En el sistema local ortonormal, una dirección unitaria $\hat n$ define el vector nulo $k^{\hat\mu}=(-1,\hat n)$. El signo temporal apunta al pasado. La [tétrada](../Tensores/operaciones.py) transforma ese vector a la base coordenada antes de integrar.
+En el sistema local ortonormal, una dirección unitaria $`\hat n`$ define el vector nulo $`k^{\hat\mu}=(-1,\hat n)`$. El signo temporal apunta al pasado. La [tétrada](../Tensores/operaciones.py) transforma ese vector a la base coordenada antes de integrar.
 
 Para un cielo lejano basta guardar una dirección por escape. `Cielo` recibe un panorama equirectangular RGB de proporción 2 a 1. El muestreo bilineal conecta los extremos en longitud. Al animar la [vuelta de cámara](../Plots/RayTracing/README.md#una-vuelta-alrededor-de-schwarzschild), la fase cambia sin reconstruir el mapa.
 

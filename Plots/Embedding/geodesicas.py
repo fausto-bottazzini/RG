@@ -1,3 +1,5 @@
+"""Ejemplos de geodésicas ecuatoriales proyectadas sobre superficies de embedding."""
+
 from pathlib import Path
 import sys
 
@@ -13,9 +15,10 @@ from Metricas.FLRW import FLRW
 
 from Plots.Embedding._common import (crear_escena, agregar_geodesicas, presentar)
 
-# Schwarzschild
+## Schwarzschild
 
 def schwarzschild_orbitas(**opciones):
+    """Muestra órbitas y una caída radial desde distintos radios en Schwarzschild."""
     escena = crear_escena(Schwarzschild(1.0), 2.001, 100.0, nq=160, nphi=72, cmap="gist_heat_r")
     datos = [
         (10.0, 0.0, 0.037, "Órbita casi circular"),
@@ -28,6 +31,7 @@ def schwarzschild_orbitas(**opciones):
 
 
 def schwarzschild_lensing(**opciones):
+    """Compara la desviación de cuatro rayos con diferentes velocidades azimutales."""
     escena = crear_escena(Schwarzschild(1.0), 2.001, 200.0, nq=160, nphi=72, cmap="inferno_r")
     datos = [
         (170.0, -0.1, 0.00005, "Rayo 1"),
@@ -39,10 +43,10 @@ def schwarzschild_lensing(**opciones):
     return presentar(escena, "sch_lensing", elev=45, azim=-90, estela=500, **opciones)
 
 
-# Comparación de órbitas
+## Comparación de órbitas
 
 def orbitas(metrica, rmin, nombre, **opciones):
-    """Dos geodésicas con velocidades azimutales opuestas."""
+    """Proyecta dos geodésicas temporales con velocidades azimutales iniciales opuestas."""
     escena = crear_escena(metrica, rmin, 16.0, nq=140, nphi=72, cmap="inferno_r")
     datos = [
         (12.0, -0.045, 0.026, "Prógrada"),
@@ -52,21 +56,29 @@ def orbitas(metrica, rmin, nombre, **opciones):
     return presentar(escena, nombre, estela=160, **opciones)
 
 
-# Otras métricas
+## Otras métricas
 
 def hayward_orbitas(**opciones):
+    """Compara las dos trayectorias en el exterior de la geometría de Hayward."""
     return orbitas(Hayward(1.0, 0.6), 1.77125, "hayward_orbitas", **opciones)
 
 def rn_orbitas(**opciones):
+    """Compara las órbitas en Reissner–Nordström con Q = 0.8 y M = 1."""
     return orbitas(ReissnerNordstrom(1.0, 0.8), 1.601, "rn_orbitas", **opciones)
 
 def kerr_orbitas(**opciones):
+    """Contrasta una órbita prógrada y otra retrógrada en Kerr con a = 0.9."""
     return orbitas(Kerr(1.0, 0.9), 1.437, "kerr_orbitas", **opciones)
 
 
-# Minkowski y geometrías cosmológicas
+## Minkowski y geometrías cosmológicas
 
 def cosmologia(modelo, *, tipo="timelike", a=lambda t: 1 + t / 10, t0=0.0, **opciones):
+    """Proyecta una trayectoria temporal o nula sobre la sección espacial de tiempo t0.
+
+    modelo admite minkowski, ds, ads y las geometrías FLRW cerrado, plano o abierto.
+    En FLRW la geodésica evoluciona con a(t) y la superficie se fija en t0.
+    """
     if modelo in ("minkowski", "ds", "ads"):
         Lambda = {"minkowski": 0.0, "ds": 0.006, "ads": -0.006}[modelo]
         metrica = DeSitter(Lambda)
@@ -95,11 +107,11 @@ def cosmologia(modelo, *, tipo="timelike", a=lambda t: 1 + t / 10, t0=0.0, **opc
     agregar_geodesicas(escena, [(*inicial, tipo)], tipo=tipo, lambda_max=limite)
     return presentar(escena, f"{modelo}_{tipo}", frames=300, estela=150, **opciones)
 
-# Visualización
+## Visualización
 
 if __name__ == "__main__":
 
-    # Agujeros negros
+    ## Agujeros negros
 
     # schwarzschild_orbitas(ani=True)
     # schwarzschild_lensing(ani=True)
@@ -107,16 +119,16 @@ if __name__ == "__main__":
     # rn_orbitas(ani=True)
     # kerr_orbitas(ani=True)
 
-    # Minkowski
+    ## Minkowski
 
     # cosmologia("minkowski", ani=True)
 
-    # De Sitter
+    ## De Sitter
 
     # cosmologia("ds", ani=True)
     # cosmologia("ads", ani=True)
 
-    # FLRW
+    ## FLRW
 
     # cosmologia("cerrado", a=lambda t: 1 + t / 5, t0=2.0, ani=True)
     # cosmologia("plano", ani=True)

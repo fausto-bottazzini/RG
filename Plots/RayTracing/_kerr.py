@@ -1,3 +1,5 @@
+"""Cámara estática y proyección de fondos para las visualizaciones de Kerr."""
+
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +23,11 @@ TEXTURAS = {
 
 
 def sensor(metrica, resolucion, inclinacion, radio, fov):
+    """Genera un estado inicial de ocho componentes por píxel en el orden de la imagen.
+
+    La inclinación se mide en grados desde el eje de giro. Esta cámara usa una
+    tétrada fuera de la ergosfera y excluye los polos de la carta esférica.
+    """
     if not 0 < inclinacion < 180 or not 0 < fov < 180:
         raise ValueError("La inclinación y el FOV deben estar entre 0 y 180 grados.")
     x = np.array([0., radio, np.deg2rad(inclinacion), 0.])
@@ -30,8 +37,7 @@ def sensor(metrica, resolucion, inclinacion, radio, fov):
     u = np.array([1/np.sqrt(-gtt), 0., 0., 0.])
     base = tetrada_obs(metrica, x, u)
     cam = Camara(resolucion, np.deg2rad(fov), x, foward=(-1, 0, 0), up=(0, -1, 0))
-    # La fila superior apunta al norte (-theta), la derecha hacia +phi.
-    local = cam.rays_local().reshape(*cam.shape, 4)[::-1].reshape(-1, 4)
+    local = cam.rays_local().reshape(*cam.shape, 4)[::-1].reshape(-1, 4)  # Arriba es -theta y derecha, +phi.
     y0 = np.empty((len(local), 8))
     y0[:, :4] = x
     y0[:, 4:] = transformar_vector(base, local)
@@ -39,6 +45,11 @@ def sensor(metrica, resolucion, inclinacion, radio, fov):
 
 
 def trazar(a, inclinacion, resolucion, *, radio=35., fov=39., r_max=1000., eventos=(), progreso=True):
+    """Traza la cámara de Kerr con el integrador general y verifica los estados finales.
+
+    Los eventos adicionales compiten con los cortes de horizonte y escape.
+    La resolución sigue el orden (ancho, alto).
+    """
     if not -1 < a < 1:
         raise ValueError("Se requiere |a| < 1.")
     horizonte = 1 + np.sqrt(1-a*a)
@@ -60,14 +71,14 @@ def trazar(a, inclinacion, resolucion, *, radio=35., fov=39., r_max=1000., event
 
 
 def direcciones(res):
-    """Convierte solo los escapes. El cielo de RG usa +Z a la derecha y -Y al norte."""
+    """Devuelve la máscara de escapes y sus direcciones en los ejes del cielo (vx, -vz, vy)."""
     escape = res.status == STATUS_ESCAPE
     _, v = RayTracingRenderer._spherical_to_cartesian(res.estado[escape], posiciones=False)
     return escape, v[:, [0, 2, 1]] * [1., -1., 1.]
 
 
 def preparar_fondo(nombre, resolucion, escape, vectores):
-    """Devuelve el fondo sin firmar y la función que aplica el crédito al final."""
+    """Prepara la imagen de fondo y la función que añade el crédito al terminar la composición."""
     ancho, alto = resolucion
     rgb = np.zeros((alto, ancho, 3), dtype=np.uint8)
     if nombre is None:

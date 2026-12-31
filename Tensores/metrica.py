@@ -1,3 +1,5 @@
+"""Interfaz común de las métricas y acceso bajo demanda a sus cantidades geométricas."""
+
 from abc import ABC, abstractmethod
 import sympy as sp
 
@@ -11,9 +13,15 @@ from Tensores.ricci import Ricci
 from Tensores.escalar import EscalarCurvatura
 
 class Metrica(ABC):
-    """Clase para cualquier metrica. Coordenadas, parametros y tensor"""
+    """Base de las geometrías simbólicas del proyecto.
+
+    Cada subclase define coords, params y tensor_metrico. Las cantidades se
+    reutilizan una vez calculadas. Para cambiar los parámetros de una geometría
+    conviene crear otra instancia.
+    """
 
     def __init__(self):
+        """Inicializa las coordenadas, los parámetros y las referencias de caché."""
         self.coords = None
         self.params = {}
         self._g = None
@@ -23,21 +31,23 @@ class Metrica(ABC):
 
     @abstractmethod
     def tensor_metrico(self):
-        """Devuelve el tensor de la metrica"""
+        """Construye el tensor covariante g en el orden declarado por coords."""
         pass
 
     def tensor_metrico_inverso(self):
-        """Devuelve la inversa de la métrica si está definida analíticamente."""
+        """Permite proporcionar una inversa analítica. None delega la inversión a SymPy."""
         return None
 
     @property
     def g(self): 
+        """Tensor métrico covariante, construido en el primer acceso."""
         if self._g is None:
             self._g = self.tensor_metrico()
         return self._g
 
     @property
     def g_inv(self):
+        """Métrica contravariante obtenida de la inversa analítica o matricial."""
         if self._g_inv is None:
             g_inv = self.tensor_metrico_inverso()
 
@@ -49,18 +59,20 @@ class Metrica(ABC):
     
     @property
     def cache(self):
+        """Caché de resultados simbólicos de esta geometría en memoria y en disco."""
         if self._cache is None:
             self._cache = TensorCache(self)
         return self._cache
 
     @property
     def numeric_cache(self):
+        """Caché en memoria de las funciones numéricas de la instancia."""
         if self._numeric_cache is None:
             self._numeric_cache = CacheNumerico(self)
         return self._numeric_cache
 
     def derivadas(self):
-        """Devuelve las derivadas de la metrica"""
+        """Devuelve las derivadas parciales de g con el índice de derivación al final."""
         dg = self.cache.load("derivadas")
         if dg is None:
             dg = DerivadasMetrica(self)
@@ -68,7 +80,7 @@ class Metrica(ABC):
         return dg   
 
     def christoffel(self):
-        """Devuelve los simbolos de Christoffel"""
+        """Devuelve los símbolos de la conexión de Levi-Civita."""
         Gamma = self.cache.load("christoffel")
         if Gamma is None:
             Gamma = Christoffel(self)
@@ -76,7 +88,7 @@ class Metrica(ABC):
         return Gamma
 
     def derivadas_christoffel(self):
-        """Devuelve las derivadas de los simbolos de Christoffel"""
+        """Devuelve las derivadas parciales de los símbolos de Christoffel."""
         dGamma = self.cache.load("derivadas_christoffel")
         if dGamma is None:
             dGamma = DerivadasChristoffel(self)
@@ -84,7 +96,7 @@ class Metrica(ABC):
         return dGamma
 
     def riemann(self):
-        """Devuelve el tensor de Riemann"""
+        """Devuelve la curvatura de Riemann con el primer índice elevado."""
         R = self.cache.load("riemann")
         if R is None:
             R = Riemann(self)
@@ -92,7 +104,7 @@ class Metrica(ABC):
         return R
 
     def ricci(self):
-        """Devuelve el tensor de Ricci"""
+        """Devuelve la contracción del primer y tercer índice de Riemann."""
         Ric = self.cache.load("ricci")
         if Ric is None:
             Ric = Ricci(self)
@@ -100,7 +112,7 @@ class Metrica(ABC):
         return Ric
 
     def escalar_curvatura(self):
-        """Devuelve el escalar de curvatura"""
+        """Devuelve la expresión simbólica de la traza métrica de Ricci."""
         R = self.cache.load("escalar_curvatura")
         if R is None:
             R = EscalarCurvatura(self)
@@ -108,26 +120,24 @@ class Metrica(ABC):
         return R.value
 
     def borrar_cache(self):
-        """Borra los caches en RAM."""
+        """Vacía las cachés de cálculos simbólicos y numéricos en memoria."""
         self.cache.clear()
         self.numeric_cache.clear()
 
     def borrar_cache_numerico(self):
-        """Borra únicamente el cache numérico en RAM."""
+        """Descarta únicamente los evaluadores numéricos en memoria."""
         self.numeric_cache.clear()
 
     def borrar_cache_disco(self):
-        """Borra el cache simbólico almacenado en disco."""
+        """Elimina la caché de esta métrica en disco y vacía sus dos cachés en memoria."""
         self.cache.clear_disk()
         self.numeric_cache.clear()
 
     def numeric(self, name, modules="numpy"):
-        """
-        Devuelve las funciones numéricas cacheadas de una cantidad tensorial.
+        """Obtiene un TensorNumerico para evaluar la cantidad indicada por name.
 
-        Las expresiones simbólicas se calculan mediante las propiedades
-        de la métrica y luego se convierten a funciones numéricas mediante
-        CacheNumerico.
+        Se admiten metric, inverse_metric, derivadas, christoffel, derivadas_christoffel,
+        riemann y ricci. modules elige el backend de lambdify en la primera compilación.
         """
 
         if name == "metric":
@@ -155,4 +165,3 @@ class Metrica(ABC):
             raise ValueError(f"Cantidad numérica desconocida: {name}")
 
         return self.numeric_cache.get(name, tensor, modules=modules)
-

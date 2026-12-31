@@ -1,7 +1,10 @@
+"""Operaciones tensoriales y cambio entre la base coordenada y la tétrada de un observador."""
+
 from Tensores.tensor import Tensor
 import numpy as np
 
 def suma(A, B):
+    """Suma componentes de dos tensores de igual rango y dimensión en un tensor nuevo."""
     if A.rank != B.rank:
         raise ValueError("Los tensores deben tener el mismo rango para sumarse.")
     if A.dim != B.dim:
@@ -16,12 +19,14 @@ def suma(A, B):
     return C
 
 def escalar(a, A):
+    """Multiplica las componentes almacenadas de A por el escalar a."""
     B = Tensor(rank=A.rank, dim=A.dim)
     for idx, value in A.items():
         B[idx] = a * value
     return B
 
 def producto_tensorial(A, B):
+    """Forma el producto tensorial concatenando los índices de A y B, en ese orden."""
     C = Tensor(rank=A.rank + B.rank, dim=A.dim)
 
     for idx_A, value_A in A.items():
@@ -31,6 +36,7 @@ def producto_tensorial(A, B):
     return C
 
 def contraccion(T, axis1, axis2):
+    """Suma sobre los índices coincidentes de axis1 y axis2 y elimina ambos ejes."""
     C = Tensor(rank=T.rank - 2, dim=T.dim)
     for idx, value in T.items():
         if idx[axis1] != idx[axis2]:
@@ -42,18 +48,19 @@ def contraccion(T, axis1, axis2):
     return C
 
 def producto_metrico(g,u,v):
-    """
-    Producto escalar dado por la métrica, 
-        <u, v> = g_{mu nu} u^mu v^nu
-    """
+    """Calcula g_μν u^μ v^ν en una base coordenada."""
     return np.einsum("i,ij,j->", u, g, v)
 
 def _proyectar_espacial(g, u, v):
-    """Proyectca v sobre el subespacio ortogonal a U. (U^2 = -1)."""
+    """Proyecta v sobre el espacio ortogonal a u suponiendo que g(u, u) = -1."""
     return v + producto_metrico(g, u, v) * u
 
 def tetrada_obs(metrica, x, u, *, tolerancia=1e-12):
-    """Construye la tetrada ortonormal adaptada al observador U."""
+    """Construye una base ortonormal adaptada al observador de cuadrivelocidad u en x.
+
+    La primera fila contiene u. Las demás se obtienen proyectando los vectores
+    coordenados y aplicando Gram–Schmidt con el producto métrico.
+    """
     x = np.asarray(x, dtype=float)
     u = np.asarray(u, dtype=float)
 
@@ -84,7 +91,7 @@ def tetrada_obs(metrica, x, u, *, tolerancia=1e-12):
     n_espaciales = dim - 1 
     n = 0
     for candidato in candidatos:
-        v = _proyectar_espacial(g, u, candidato)
+        v = _proyectar_espacial(g, u, candidato)  # Elimina la componente temporal en el marco del observador.
 
         for j in range(1, n + 1):
             e = tetrada[j]
@@ -105,7 +112,10 @@ def tetrada_obs(metrica, x, u, *, tolerancia=1e-12):
     return tetrada
 
 def transformar_vector(e, v_loc):
-    """Transforma un vector contravariante dado en una tétrada a la base coordenada."""
+    """Convierte vectores locales a la base coordenada usando los vectores fila de e.
+
+    v_loc admite un vector de forma (dim,) o un lote de forma (N, dim).
+    """
     e = np.asarray(e, dtype=float)
     v_loc = np.asarray(v_loc, dtype=float)
 

@@ -1,3 +1,9 @@
+"""Reducción de geodésicas nulas al plano orbital en métricas estáticas y esféricas.
+
+El radio es areal y la variable independiente es el azimut. La integración
+de u = 1/r permite seguir el rayo antes y después del periastro.
+"""
+
 from functools import lru_cache
 
 import numpy as np
@@ -9,7 +15,11 @@ from Solver.ray_tracing import EscapeEvent, HorizonEvent, STATUS_ESCAPE, STATUS_
 
 @lru_cache(maxsize=32)
 def corte_interior(metrica, *, r0, r_max, r_stop=None):
-    """Para las métricas del selector, los horizontes son los ceros de -g_tt."""
+    """Valida o elige un radio de corte dentro de la órbita de la cámara.
+
+    Para las métricas del selector se buscan los ceros de -g_tt. Si el centro
+    es regular y no hay horizonte interior se devuelve None.
+    """
     if not 0 < r0 < r_max < np.inf or (r_stop is not None and not 0 < r_stop < r0):
         raise ValueError("Se requiere 0 < r_stop < r0 < r_max finito.")
 
@@ -30,10 +40,9 @@ def corte_interior(metrica, *, r0, r_max, r_stop=None):
             raise ValueError(f"El corte debe quedar por encima del horizonte en r={interior:g}.")
         return r_stop
     if interior is None:
-        # Sin horizonte, el rayo central atraviesa el origen si es regular.
         a = f.subs(r, 0)
         b = metrica.g[1, 1].subs(r, 0)
-        if a.is_finite and a.is_positive and b.equals(1):
+        if a.is_finite and a.is_positive and b.equals(1):  # El rayo central puede atravesar un origen regular.
             return None
         raise ValueError("El centro es singular. Indicá un r_stop positivo.")
     corte = interior + 1e-3 * metrica.params.get("M", 1.0)
@@ -44,11 +53,16 @@ def corte_interior(metrica, *, r0, r_max, r_stop=None):
 
 @lru_cache(maxsize=16)
 def _compilar(f, u, q):
+    """Compila la aceleración orbital y reutiliza el resultado para la misma expresión."""
     return njit(error_model="numpy")(sp.lambdify((u, q), f, "math", cse=True))
 
 @lru_cache(maxsize=16)
 def preparar_orbita(metrica):
-    """En radio areal, ds² = -A dt² + B dr² + r² dΩ². q = (E/L)²."""
+    """Verifica la forma esférica y prepara los coeficientes métricos y la aceleración.
+
+    Con ds² = -A dt² + B dr² + r² dΩ² y q = (E/L)², se usa la mitad de la
+    derivada del potencial radial respecto de u para obtener d²u/dphi².
+    """
     _, r, theta, _ = metrica.coords
     g = metrica.g
     A, B = -g[0, 0], g[1, 1]
@@ -58,15 +72,16 @@ def preparar_orbita(metrica):
             or sp.simplify(g[3, 3] - r**2*sp.sin(theta)**2) != 0):
         raise ValueError("Se requiere una métrica estática y esférica en radio areal.")
     u, q = sp.symbols("u q", positive=True)
-    # Simplificar antes de derivar evita singularidades artificiales cuando AB = 1.
-    ab = sp.simplify(A*B)
+    ab = sp.simplify(A*B)  # Evita polos artificiales al derivar si A B = 1.
     potencial = q*sp.cancel(1/ab.subs(r, 1/u)) - u**2*sp.cancel(1/B.subs(r, 1/u))
     f = sp.factor_terms(sp.diff(potencial, u)/2)
     return sp.lambdify(r, (A, B), "math"), _compilar(f, u, q)
 
+## Integración en el plano orbital
+
 @njit
 def _medio(f, u, v, q, h, n):
-    """Punto medio modificado con n subpasos, para u'=v, v'=f(u,q)."""
+    """Avanza u y v = du/dphi con n subpasos de punto medio modificado."""
     d = h/n
     a, b = u + d*v, v + d*f(u, q)
     for _ in range(1, n):
@@ -75,7 +90,7 @@ def _medio(f, u, v, q, h, n):
 
 @njit
 def _paso(f, u, v, q, h):
-    # Extrapolación en (h/n)² con n = 2, 4, 6, 8. Órdenes 6 y 8.
+    """Extrapola en (h/n)² y estima el error con las aproximaciones de órdenes seis y ocho."""
     a, b = _medio(f, u, v, q, h, 2)
     c, d = _medio(f, u, v, q, h, 4)
     e, g = _medio(f, u, v, q, h, 6)
@@ -90,6 +105,7 @@ def _paso(f, u, v, q, h):
 
 @njit
 def _rayo(f, u, v, q, interior, salida, rtol, atol, phi_max):
+    """Integra una pendiente hasta la captura, el escape o el límite angular phi_max."""
     phi, h = 0., 0.05
     for _ in range(100000):
         h = min(h, 0.15, phi_max-phi)
@@ -109,8 +125,7 @@ def _rayo(f, u, v, q, interior, salida, rtol, atol, phi_max):
             continue
         if a >= interior:
             return STATUS_HORIZON, 0., 0.
-        # Si hay un máximo de u dentro del paso, comprobar la superficie interior.
-        if v > 0. and b < 0. and u+h*v >= interior:
+        if v > 0. and b < 0. and u+h*v >= interior:  # Un máximo interior de u puede ocultar una captura.
             lo, hi = 0., h
             for _ in range(32):
                 t = (lo+hi)/2
@@ -122,8 +137,7 @@ def _rayo(f, u, v, q, interior, salida, rtol, atol, phi_max):
                 else:
                     hi = t
         if a <= salida:
-            # Resolver u(phi) = 1/R_MAX dentro del último paso aceptado.
-            lo, hi = 0., h
+            lo, hi = 0., h  # Se busca u = 1/r_max dentro del paso aceptado.
             t = h*(u-salida)/(u-a)
             for _ in range(48):
                 ut, vt, _, _ = _paso(f, u, v, q, t)
@@ -142,6 +156,7 @@ def _rayo(f, u, v, q, interior, salida, rtol, atol, phi_max):
 
 @njit(parallel=True)
 def _integrar(f, pendientes, r0, A0, B0, r_stop, r_max, rtol, atol, phi_max, posiciones):
+    """Integra pendientes en paralelo y expresa los escapes en coordenadas del plano."""
     n = len(pendientes)
     estados = np.empty(n, dtype=np.int8)
     interior = 1/r_stop if r_stop else np.inf
@@ -166,13 +181,13 @@ def _integrar(f, pendientes, r0, A0, B0, r_stop, r_max, rtol, atol, phi_max, pos
             c, s = np.cos(phi), np.sin(phi)
             if posiciones:
                 pos[i, 0], pos[i, 1] = r_max*c, r_max*s
-            # (dr/dλ, r dφ/dλ) = L (-v, u) en la base polar euclídea del renderer.
-            u = 1/r_max
+            u = 1/r_max  # La tangente polar es proporcional a (-v, u).
             norma = np.hypot(v, u)
             direc[i, 0], direc[i, 1] = (-v*c-u*s)/norma, (-v*s+u*c)/norma
     return estados, pos, direc
 
 def coeficientes_estaticos(metrica, r):
+    """Evalúa A = -g_tt y B = g_rr y exige que ambos sean positivos y finitos."""
     ab, _ = preparar_orbita(metrica)
     if not 0 < r < np.inf:
         raise ValueError("Se requiere un radio positivo y finito.")
@@ -186,11 +201,14 @@ def coeficientes_estaticos(metrica, r):
 
 def resolver_orbitas(metrica, r0, pendientes, *, eventos, posiciones=True, rtol=1e-11, atol=1e-13,
                      phi_max=20*np.pi):
-    """Rayos nulos entrantes desde un observador estático.
+    """Traza los rayos entrantes de un observador estático en r0.
 
-    pendientes = tan(ángulo respecto de la radial entrante). Se requiere
-    un intervalo estático. Omitir HorizonEvent solo para centros regulares.
-    Las posiciones se pueden omitir para proyectar sobre un cielo lejano.
+    pendientes contiene las tangentes de los ángulos respecto de la radial
+    entrante. Se requiere un evento de escape y, salvo para centros regulares,
+    un corte interior. phi_max limita el recorrido en radianes.
+
+    Devuelve estados, posiciones y direcciones en el orden de las pendientes.
+    Con posiciones=False se omite el cálculo de los puntos de escape.
     """
     pendientes = np.asarray(pendientes, dtype=float)
     if pendientes.ndim != 1 or not np.all(np.isfinite(pendientes) & (pendientes >= 0)):

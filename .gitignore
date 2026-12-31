@@ -1,72 +1,67 @@
-# Byte-compiled / optimized
+# Python y compilación de Numba
 __pycache__/
 *.py[cod]
-*$py.class
+*.nbc
+*.nbi
 
-# C extensions
-*.so
-
-# Virtual environments
+# Entornos y configuración local
 .venv/
 venv/
 env/
 ENV/
-
-# Conda
 .conda/
 conda-meta/
+.env
+.env.*
+!.env.example
+/config_local.py
 
-# Distribution
-build/
-dist/
+# Cachés simbólicas y mapas de rayos
+/cache/
+*.pickle
+*.pkl
+*.npy
+*.npz
+
+# Los scripts exportan en la raíz. Las subcarpetas contienen los gráficos de los README.
+/Plots/graficos/*.png
+/Plots/graficos/*.mp4
+/Plots/graficos/*.webp
+/Plots/graficos/*.gif
+
+# Mediciones locales. Benchmarks/referencia.json se versiona.
+/tiempos*.json
+/Benchmarks/tiempos*.json
+/output/
+/results/
+
+# Pruebas y análisis
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.tox/
+.mypy_cache/
+.ruff_cache/
+
+# Empaquetado
+/build/
+/dist/
 *.egg-info/
 .eggs/
 
-# Testing
-.pytest_cache/
-.coverage
-htmlcov/
-.tox/
-
-# Type checking
-.mypy_cache/
-.pyre/
-.pytype/
-
-# Jupyter
+# Editores, notebooks y sistema operativo
 .ipynb_checkpoints/
-
-# VSCode
 .vscode/
-
-# PyCharm
 .idea/
-
-# OS
 .DS_Store
 Thumbs.db
+Desktop.ini
 
-# Logs
+# Archivos temporales
 *.log
-
-# Temporary files
 *.tmp
 *.bak
-
-# Generated data
-output/
-results/
-
-# Cached symbolic calculations
-cache/
-*.pickle
-*.pkl
-*.npz
-*.npy
-
-# Documentation build
-docs/_build/
-
-# Local configuration
-config_local.py
-.env
+*.part
+*~

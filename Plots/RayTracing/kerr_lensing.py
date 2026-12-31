@@ -1,3 +1,5 @@
+"""Lente gravitacional de Kerr con un único mapa de rayos para distintos fondos."""
+
 from pathlib import Path
 import sys
 
@@ -18,7 +20,7 @@ from Solver.kerr import mapa_cielo
 
 
 def obtener_mapa(a, inclinacion, resolucion, radio, fov, cache=True):
-    """Un mapa completo por cámara, independiente de las texturas."""
+    """Recupera o calcula las direcciones de escape sin incluir la textura en la clave."""
     if not cache:
         return mapa_cielo(a, inclinacion, resolucion, radio=radio, fov=fov)
 
@@ -27,9 +29,8 @@ def obtener_mapa(a, inclinacion, resolucion, radio, fov, cache=True):
     ruta = carpeta / (sha256(repr(clave).encode()).hexdigest()[:24] + ".npz")
     if ruta.is_file():
         with np.load(ruta, allow_pickle=False) as archivo:
-            # Reutilizar mapas completos de la versión anterior e ignorar los parciales.
             if "paso" not in archivo.files or int(archivo["paso"]) == 1:
-                return archivo["mapa"]
+                return archivo["mapa"]  # Se omiten los mapas parciales de la versión anterior.
 
     mapa = mapa_cielo(a, inclinacion, resolucion, radio=radio, fov=fov)
     carpeta.mkdir(parents=True, exist_ok=True)
@@ -45,7 +46,12 @@ def obtener_mapa(a, inclinacion, resolucion, radio, fov, cache=True):
 
 
 def main(a=0.9, inclinacion=77., resolucion=(576, 576), radio=35., fov=57., fondo=None, save=False, show=True, *, fondos=None, cache=True):
-    """Un solo mapa para todos los fondos de la misma cámara."""
+    """Proyecta uno o varios fondos sobre el mismo mapa de Kerr.
+
+    Elegí fondo para una imagen o fondos para una secuencia de nombres.
+    La inclinación se mide desde el eje de giro en grados y la resolución
+    se da como (ancho, alto). Con save=True se escribe un PNG por fondo.
+    """
     if fondo is not None and fondos is not None:
         raise ValueError("Usá fondo o fondos, no ambos.")
     if fondos is None:

@@ -1,10 +1,16 @@
+"""Integración adaptativa de geodésicas nulas por lotes con eventos geométricos.
+
+Cada rayo tiene su propio paso y parámetro afín. Los rayos terminados salen
+del conjunto activo y sus resultados conservan el orden inicial del sensor.
+"""
+
 import numpy as np
 from dataclasses import dataclass
 from Solver.geodesica import GeodesicaEvaluator
 from Solver.rk45 import compilar_rk45
 import time
 
-# estados
+## Estados finales y rayos activos
 STATUS_ACTIVE = 0
 STATUS_ESCAPE = 1
 STATUS_HORIZON = 2
@@ -16,36 +22,44 @@ EPS = np.finfo(float).eps
 
 @dataclass
 class RayTracingResult:
+    """Estado final, motivo de detención y estadísticas de integración de cada rayo.
+
+    estado contiene una fila (x, u) por rayo. status usa los códigos STATUS_* y
+    parametro guarda el valor del parámetro afín alcanzado.
+    """
     estado: np.ndarray
     status: np.ndarray
     parametro: np.ndarray
     pasos_aceptados: np.ndarray
     pasos_rechazados: np.ndarray
 
-# eventos
+## Eventos geométricos
 
 class RayEvent:
     """Evento geométrico que puede terminar un rayo."""
     code = STATUS_ESCAPE
     def detect(self, y0, y1):
+        """Devuelve una máscara de cruces y la fracción del paso a la que ocurre cada uno."""
         raise NotImplementedError
 
 class SurfaceEvent(RayEvent):
+    """Superficie F(y) = 0 con filtro por sentido de cruce.
+
+    direction vale +1 para valores crecientes, -1 para decrecientes y 0 para ambos.
     """
-    Evento definido por una superficie F(y) = 0.
-    direction = 0:cualquier cruce.
-    direction = +1: F pasa de negativo a positivo.
-    direction = -1: F pasa de positivo a negativo.
-    """
+
     def __init__(self, *, direction=0):
+        """Valida el sentido de cruce de la superficie."""
         if direction not in (-1, 0, +1):
             raise ValueError("direction debe ser -1, 0 o +1.")
         self.direction = direction
 
     def value(self, y):
+        """Evalúa la función con signo que define la superficie en cada estado del lote."""
         raise NotImplementedError
 
     def detect(self, y0, y1):
+        """Detecta cambios de signo y estima la fracción del paso por interpolación lineal."""
         f0 = np.asarray(self.value(y0), dtype=float)
         f1 = np.asarray(self.value(y1), dtype=float)
 
@@ -66,19 +80,29 @@ class CoordinateEvent(SurfaceEvent):
     """Cruce de una coordenada con un valor fijo."""
 
     def coordenada(self):
+        """Devuelve el índice de la coordenada y el valor que define el evento."""
         raise NotImplementedError
 
     def value(self, y):
+        """Resta el valor objetivo a la coordenada de cada rayo."""
         j, objetivo = self.coordenada()
         return y[:, j] - objetivo
 
     def candidatos(self, y0, y1):
+        """Selecciona cruces antes de aplicar las restricciones geométricas del evento."""
         return super().detect(y0, y1)
 
     def valido(self, y):
+        """Acepta todo cruce salvo que una subclase restrinja la superficie."""
         return True
 
     def refinar(self, y0, y1, k1, k7, h, alpha):
+        """Refina el cruce con una interpolación cúbica de Hermite entre los extremos del paso.
+
+        k1 y k7 son las derivadas inicial y final de RK45. Se aplican dos iteraciones
+        de Newton y se usa el método de Brent si el residuo sigue siendo grande.
+        Devuelve los estados interpolados y las fracciones de paso corregidas.
+        """
         j, objetivo = self.coordenada()
 
         delta = y1 - y0
@@ -94,52 +118,57 @@ class CoordinateEvent(SurfaceEvent):
             paso = np.divide(f, df, out=np.zeros_like(f), where=np.abs(df) > EPS)
             alpha = np.clip(alpha - paso, 0.0, 1.0)
 
-        # Cruces rasantes o falta de convergencia de Newton.
         residuo = f0 + alpha * (c1[:, j] + alpha * (c2[:, j] + alpha * c3[:, j]))
 
         for i in np.flatnonzero(np.abs(residuo) > 1e-12 * max(1., abs(objetivo))):
             from scipy.optimize import brentq
 
             def evaluar(t):
+                """Evalúa el residuo interpolado del rayo i en una fracción t del paso."""
                 if t == 1.:
                     return y1[i, j] - objetivo
                 return f0[i] + t * (c1[i, j] + t * (c2[i, j] + t * c3[i, j]))
 
-            alpha[i] = brentq(evaluar, 0., 1., xtol=1e-14)
+            alpha[i] = brentq(evaluar, 0., 1., xtol=1e-14)  # Resuelve los cruces que Newton no refinó lo suficiente.
 
         a = alpha[:, None]
         y_hit = y0 + a * (c1 + a * (c2 + a * c3))
         return y_hit, alpha
 
 class EscapeEvent(CoordinateEvent):
-    """Termina el rayo cuando r alcanza r_max."""
+    """Detiene los rayos que cruzan hacia afuera la esfera de escape."""
     code = STATUS_ESCAPE
 
     def __init__(self, r_max, *, radial_index=1):
+        """Fija el radio exterior y el índice radial en el estado."""
         super().__init__(direction=+1)
         self.r_max = float(r_max)
         self.radial_index = int(radial_index)
 
     def coordenada(self):
+        """Devuelve la componente radial y el radio de escape."""
         return self.radial_index, self.r_max
 
 class HorizonEvent(CoordinateEvent):
-    """Termina el rayo cuando alcanza r_stop."""
+    """Detiene el rayo en un corte interior, normalmente justo fuera del horizonte."""
     code = STATUS_HORIZON
 
     def __init__(self, r_stop, *, radial_index=1):
+        """Configura el cruce hacia radios decrecientes en r_stop."""
         super().__init__(direction=-1)
         self.r_stop = float(r_stop)
         self.radial_index = int(radial_index)
 
     def coordenada(self):
+        """Devuelve la componente radial y el radio de corte."""
         return self.radial_index, self.r_stop
 
 class DiskEvent(CoordinateEvent):
-    """Detecta el cruce de un disco ecuatorial."""
+    """Detecta los cruces de una superficie de ángulo polar fijo dentro de un anillo."""
     code = STATUS_DISK
 
     def __init__(self, r_in, r_out, *, theta_disk=np.pi / 2.0, radial_index=1, theta_index=2):
+        """Fija los bordes del disco y el ángulo polar en radianes, ecuatorial por defecto."""
         super().__init__(direction=0)
         self.r_in = float(r_in)
         self.r_out = float(r_out)
@@ -148,14 +177,16 @@ class DiskEvent(CoordinateEvent):
         self.theta_index = int(theta_index)
 
     def coordenada(self):
+        """Devuelve el índice polar y el ángulo de la superficie."""
         return self.theta_index, self.theta_disk
 
     def valido(self, y):
+        """Acepta cruces entre los radios interior y exterior, incluidos ambos bordes."""
         r = y[:, self.radial_index]
         return (r >= self.r_in) & (r <= self.r_out)
 
     def detect(self, y0, y1):
-        """Estimación lineal para llamadas directas sin etapas RK45."""
+        """Estima el cruce linealmente cuando no se dispone de las etapas de RK45."""
         detectado, alpha = self.candidatos(y0, y1)
 
         i = np.flatnonzero(detectado)
@@ -166,11 +197,17 @@ class DiskEvent(CoordinateEvent):
 
         return detectado, alpha
 
-# solver
+## Integración adaptativa
 
 class SolverRayTracing:
-    """Integrador batch para geodésicas nulas."""
+    """Integrador de geodésicas nulas con paso adaptativo independiente por rayo."""
+
     def __init__(self, metrica, *, rtol=1e-7, atol=1e-9, safety=0.9, min_factor=0.2, max_factor=5.0, batch_max=3950): 
+        """Prepara las ecuaciones y los límites de adaptación del paso.
+
+        rtol y atol fijan la escala del error. batch_max limita el número de rayos
+        que comparten una tanda de cálculo y sus arreglos temporales.
+        """
         self.evaluator = GeodesicaEvaluator(metrica)
         self.dim = self.evaluator.dim
         self.rtol = float(rtol)
@@ -188,6 +225,7 @@ class SolverRayTracing:
             raise ValueError("batch_max debe ser positivo.")
 
     def _ensure_buffers(self, capacity):
+        """Reserva espacio para las etapas de RK45 solo si la capacidad actual es insuficiente."""
         if (self._buffers is not None and self._buffers["capacity"] >= capacity):
             return
         
@@ -205,6 +243,7 @@ class SolverRayTracing:
         }
 
     def rhs(self, y, out=None):
+        """Evalúa las derivadas de todas las filas de y y reutiliza out si se proporciona."""
         y = np.asarray(y, dtype=float)
         if y.ndim != 2:
             raise ValueError("y debe tener la forma (N, 2*dim).")
@@ -226,6 +265,7 @@ class SolverRayTracing:
         return out
 
     def step_rk4(self, y, h):
+        """Avanza un paso clásico de Runge–Kutta de cuarto orden sin control de error."""
         k1 = self.rhs(y)
         k2 = self.rhs(y + 0.5 * h * k1)
         k3 = self.rhs(y + 0.5 * h * k2)
@@ -243,6 +283,7 @@ class SolverRayTracing:
         return y5, error
 
     def _factor_paso(self, error, aceptado, out=None):
+        """Calcula el multiplicador del siguiente paso y fuerza una reducción tras un rechazo."""
         if out is None:
             out = np.empty_like(error)
 
@@ -261,6 +302,7 @@ class SolverRayTracing:
         return out
 
     def _lambda_max_auto(self, y0, eventos, factor=10.0):
+        """Estima un límite afín con los radios iniciales y la esfera de escape."""
         r0 = np.max(y0[:,1])
         r_max = None
         for evento in eventos:
@@ -272,6 +314,29 @@ class SolverRayTracing:
         return factor * (r0 + r_max)
 
     def resolver(self, y0, *, lambda_max=None, h0=0.01, h_min=1e-8, h_max=np.inf, eventos=(), max_steps=1_000_000, progress=True, progress_interval=1.0):
+        """Integra un conjunto de rayos hasta su primer evento válido o un límite numérico.
+
+        Parámetros
+        ----------
+        y0 : ndarray de forma (N, 2*dim)
+            Una fila por rayo con coordenadas y componentes del vector tangente.
+        lambda_max : float, opcional
+            Límite del parámetro afín. Si se omite, se estima a partir de EscapeEvent.
+        h0, h_min, h_max : float
+            Paso inicial y cotas de adaptación.
+        eventos : iterable de RayEvent
+            Superficies de detención. Si hay varias en un paso se elige la primera.
+        max_steps : int
+            Máximo de iteraciones del integrador.
+        progress, progress_interval : bool, float
+            Activación del informe de avance e intervalo en segundos.
+
+        Devuelve
+        --------
+        RayTracingResult
+            Datos finales en el orden original. Si se agota max_steps, los rayos
+            pendientes conservan el código STATUS_ACTIVE.
+        """
         y = np.asarray(y0, dtype=float)
 
         if y.ndim != 2:
@@ -308,7 +373,7 @@ class SolverRayTracing:
             if n_active == 0:
                 break
 
-            # reporte de avance
+            ## Informe de avance
             if progress:
                 ahora = time.perf_counter()
                 if ahora - ultimo_reporte >= progress_interval:
@@ -421,8 +486,7 @@ class SolverRayTracing:
                             hit = y_prev[i] + a[:, None] * (y_next[i] - y_prev[i])
                             tomar = a < evento_alpha[i]
 
-                        # Primera intersección válida en parámetro afín.
-                        i = i[tomar]
+                        i = i[tomar]  # Conserva el primer evento válido en parámetro afín.
                         j = acc_idx[i]
                         ids = ids_acc[i]
 
@@ -466,7 +530,7 @@ class SolverRayTracing:
                 y_active[:new_n] = y_active[keep_idx]
                 h_active[:new_n] = h_active[keep_idx]
                 parametro_active[:new_n] = parametro_active[keep_idx]
-                ids_active[:new_n] = ids_active[keep_idx]
+                ids_active[:new_n] = ids_active[keep_idx]  # Los índices originales preservan el orden de los píxeles.
 
                 n_active = new_n
 

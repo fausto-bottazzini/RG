@@ -1,3 +1,9 @@
+"""Disco de acreción en Kerr visto por una cámara estática.
+
+El trazado proporciona impactos, tiempos de emisión y corrimientos de frecuencia.
+La textura, la paleta y la transparencia exterior modelan la apariencia del gas.
+"""
+
 from pathlib import Path
 from warnings import warn
 from hashlib import sha256
@@ -22,7 +28,11 @@ from Plots.geodesicas_kerr import isco
 
 
 def obtener_mapa(a, inclinacion, resolucion, radio, fov, r_out, cache, segundo=None, *, espesor=0.):
-    """Con espesor cero se reutiliza la caché ecuatorial. El borde va por separado."""
+    """Calcula o recupera los impactos y las direcciones de fondo de una cámara.
+
+    segundo selecciona los píxeles donde se busca un cruce posterior. La caché
+    distingue la geometría de la fotosfera de los parámetros de color.
+    """
     r_in = isco(a)
     carpeta = Path(__file__).resolve().parents[2] / config.CACHE_DIR / "kerr_disco"
     clave = ("v1", float(a), float(inclinacion), tuple(resolucion), float(radio), float(fov), float(r_in), float(r_out), 1000.)
@@ -56,13 +66,14 @@ def obtener_mapa(a, inclinacion, resolucion, radio, fov, r_out, cache, segundo=N
     return mapa
 
 
+## Perfil de emisión y textura
+
 def _flujo(a, r_out):
-    """Flujo relativo de Page–Thorne, M=1, torque nulo en el ISCO."""
+    """Tabula el flujo relativo de Page–Thorne para M = 1 y torque nulo en el ISCO."""
     r = np.geomspace(isco(a), r_out, 4096)
     omega = 1/(r**1.5+a)
     raiz = np.sqrt(1-3/r+2*a/r**1.5)
-    # D = E - Omega L = 1/u^t
-    D = raiz/(1+a/r**1.5)
+    D = raiz/(1+a/r**1.5)  # D = E - ΩL = 1/u^t.
     L = np.sqrt(r)*(1-2*a/r**1.5+(a/r)**2)/raiz
     integral = np.r_[0., np.cumsum(.5*(D[:-1]+D[1:])*np.diff(L))]
     f = 1.5*np.sqrt(r)*omega**2*integral/(r*D**2)
@@ -70,27 +81,24 @@ def _flujo(a, r_out):
 
 
 def _textura(semilla=27):
-    """Campo periódico en log(r) y azimut, con estructura a varias escalas."""
+    """Genera ruido periódico en log(r) y azimut con correlaciones a varias escalas."""
     rng = np.random.default_rng(semilla)
     h, w = 512, 1024
     kr = 2*np.pi*fftfreq(h)[:, None]
     kp = 2*np.pi*rfftfreq(w)[None, :]
-    # Más correlación en azimut. Suavizar el detalle más fino que la malla.
-    filtro = (1 + (8*kr)**2 + (30*kp)**2)**(-.8)
+    filtro = (1 + (8*kr)**2 + (30*kp)**2)**(-.8)  # Mayor correlación en azimut.
     filtro *= np.exp(-.5*((.85*kr)**2 + (3*kp)**2))
     campo = irfft2(rfft2(rng.standard_normal((h, w)))*filtro)
     campo = (campo-campo.mean())/campo.std()
-    # Cada instante de referencia usa otro sector del mismo campo periódico.
-    offsets = rng.integers(0, (h, w), size=(16, 2048, 2), dtype=np.int32)
+    offsets = rng.integers(0, (h, w), size=(16, 2048, 2), dtype=np.int32)  # Un sector distinto por instante.
     return campo.astype(np.float32), offsets
 
 
 def _paleta():
-    """Tres muestras de Planck con temperatura de visualización y blanco de referencia."""
+    """Construye una paleta RGB con tres muestras de Planck y una escala térmica visual."""
     u = np.arange(8192)/8192.
     luz = u/(1-u)
-    # Escala elegida para visualización. La masa y tasa de acreción no están fijadas.
-    T = np.maximum(500., 5100*luz**.25)
+    T = np.maximum(500., 5100*luz**.25)  # Escala visual sin fijar masa ni tasa de acreción.
     x = 1.4387769e7/np.array([650., 550., 450.])
     rgb = np.expm1(x/6500.)/np.expm1(x[None, :]/T[:, None])
     rgb /= rgb.max(axis=1, keepdims=True)
@@ -98,14 +106,15 @@ def _paleta():
     return (rgb/(1+rgb)).astype(np.float32)
 
 
+## Muestreo y evolución de la textura
+
 @njit(inline="always")
 def _muestrear(ruido, u, v):
-    """Interpolación bilineal periódica, equivalente a order=1, mode='grid-wrap'."""
+    """Interpola cuatro vecinos y envuelve los índices en ambos ejes de la textura."""
     h, w = ruido.shape
     i, j = int(np.floor(u)), int(np.floor(v))
     x, y = u-i, v-j
-    # Las dimensiones del campo son potencias de dos.
-    i, j = i & (h-1), j & (w-1)
+    i, j = i & (h-1), j & (w-1)  # Las dimensiones son potencias de dos.
     i1, j1 = (i+1) & (h-1), (j+1) & (w-1)
     a = ruido[i, j]*(1-y) + ruido[i, j1]*y
     b = ruido[i1, j]*(1-y) + ruido[i1, j1]*y
@@ -114,7 +123,7 @@ def _muestrear(ruido, u, v):
 
 @njit(inline="always")
 def _banda(ruido, offsets, nivel, tiempo, avance, u, v):
-    """Transportar dos patrones desde sus instantes de referencia hasta la emisión."""
+    """Transporta dos patrones al tiempo de emisión y mezcla sus contribuciones."""
     s = tiempo + .61803398875*nivel
     n = int(np.floor(s))
     x = s-n
@@ -124,17 +133,18 @@ def _banda(ruido, offsets, nivel, tiempo, avance, u, v):
     p = v - avance*x
     a = _muestrear(ruido, u+offsets[fila, i, 0], p+offsets[fila, i, 1])
     b = _muestrear(ruido, u+offsets[fila, j, 0], p+avance+offsets[fila, j, 1])
-    # Interpolación suave que conserva la varianza para patrones independientes.
-    q = x*x*(3-2*x)
+    q = x*x*(3-2*x)  # La mezcla se normaliza para conservar la varianza.
     return ((1-q)*a+q*b)/np.sqrt((1-q)**2+q*q)
 
 
 @njit(inline="always")
 def _turbulencia(ruido, offsets, t_em, omega, u, v, nivel, peso, vida):
-    # Tiempos fijos por banda. Al mezclar las dos vecinas evitamos costuras
-    # radiales y que el patrón se enrolle indefinidamente al avanzar el video.
-    # Factor calibrado para que la correlación caiga a ~1/e en vida órbitas.
-    paso = 1.14*vida*(1 << nivel)
+    """Interpola entre bandas de período orbital para evitar costuras radiales.
+
+    La renovación de los patrones limita el enrollamiento por rotación diferencial.
+    vida controla el tiempo de decorrelación en órbitas locales.
+    """
+    paso = 1.14*vida*(1 << nivel)  # Factor calibrado a 1/e tras el tiempo de vida.
     avance = omega*paso*ruido.shape[1]/(2*np.pi)
     x = t_em/paso
     a = _banda(ruido, offsets, nivel, x, avance, u, v)
@@ -145,6 +155,11 @@ def _turbulencia(ruido, offsets, t_em, omega, u, v, nivel, peso, vida):
 @njit(parallel=True, cache=True)
 def _colores(destino, indices, t_obs, ruido, offsets, paleta, vida, contraste,
              brillo, fase, omega, radial, opacidad, t, nivel, peso):
+    """Compone en destino la emisión y la transmisión de los píxeles de una capa.
+
+    Cada impacto tiene su propio retardo. La textura se evalúa en el instante
+    de emisión y la mezcla con el fondo se aproxima en intensidad lineal.
+    """
     for j in prange(len(indices)):
         i = indices[j]
         v = fase[j]*ruido.shape[1]/(2*np.pi)
@@ -152,8 +167,7 @@ def _colores(destino, indices, t_obs, ruido, offsets, paleta, vida, contraste,
         densidad = np.exp(contraste*f-.5*contraste**2)
         luz = brillo[j]*densidad
         k = min(len(paleta)-1, int(len(paleta)*luz/(1+luz)))
-        # En el borde, las fluctuaciones advectadas también modulan la transmisión.
-        alfa = opacidad[j]
+        alfa = opacidad[j]  # La densidad también modula la transmisión del borde.
         alfa = alfa*densidad/(1-alfa+alfa*densidad)
         for canal in range(3):
             fondo = destino[i, canal]/255.
@@ -161,25 +175,35 @@ def _colores(destino, indices, t_obs, ruido, offsets, paleta, vida, contraste,
             destino[i, canal] = np.rint(255*np.sqrt(lineal))
 
 
+## Composición de los cuadros
+
 def _campos(impactos, a, flujo, r_out, ancho, exposicion):
+    """Precalcula brillo, fase, rotación, opacidad y tiempos a partir de los impactos.
+
+    El brillo bolométrico incorpora el factor g⁴. Las bandas temporales y la
+    transparencia del borde son parte del modelo visual.
+    """
     t, r, phi, g = impactos.T
     omega = 1/(r**1.5+a)
-    brillo = exposicion*np.interp(r, *flujo)*g**4
+    brillo = exposicion*np.interp(r, *flujo)*g**4  # La intensidad bolométrica escala como g⁴.
     log_r = np.log(r/isco(a))
     radial = 180*log_r
     fase = phi + 2.6*log_r
-    # Bandas de períodos orbitales en unidades M, espaciadas por factores de dos.
-    escala = np.log2(2*np.pi/omega)
+    escala = np.log2(2*np.pi/omega)  # Los períodos de bandas vecinas difieren por un factor dos.
     nivel = np.floor(escala).astype(np.int32)
     peso = escala-nivel
-    # Transición exterior fenomenológica con primera y segunda derivada nulas.
     q = np.clip((r_out-r)/ancho, 0., 1.)
-    opacidad = q**3*(10+q*(6*q-15))
+    opacidad = q**3*(10+q*(6*q-15))  # La transición anula las dos primeras derivadas en los extremos.
     campos = tuple(x.astype(np.float32, copy=False) for x in (brillo, fase, omega, radial, opacidad))
     return (*campos, np.ascontiguousarray(t, dtype=np.float32), nivel, peso.astype(np.float32))
 
 
 def preparar_cuadros(a, inclinacion, resolucion, radio, fov, r_out, fondo, cache, borde, exposicion, exposicion_cielo, espesor, vida=.30, contraste=.48, semilla=27):
+    """Devuelve un generador de imágenes RGB que reutiliza los mapas y el fondo.
+
+    Solo se busca qué hay detrás del disco en la franja exterior translúcida.
+    Las capas se componen desde la más lejana, cada una con su propio retardo.
+    """
     if not np.isfinite(vida) or vida <= 0 or not 0 <= contraste <= 2:
         raise ValueError("Usá vida positiva y contraste entre 0 y 2.")
     if not 0 < borde <= 1 or exposicion <= 0 or exposicion_cielo < 0:
@@ -196,16 +220,14 @@ def preparar_cuadros(a, inclinacion, resolucion, radio, fov, r_out, fondo, cache
     atras = obtener_mapa(*args, segundo=exterior, espesor=espesor) if exterior.size else np.empty((0, 4))
     print(f"Mapas del disco y del borde en {perf_counter()-inicio:.3f} s")
 
-    # Componer desde atrás. En una segunda intersección se conserva su propio retardo.
     cielo = (~disco) & np.any(datos[:, :3] != 0, axis=1)
     secundario = atras[:, 3] > 0
     escapes = (~secundario) & np.any(atras[:, :3] != 0, axis=1)
     cielo[exterior] = escapes
     direccion = datos[cielo, :3]
     if escapes.any():
-        # Sustituir solo las direcciones de fondo detrás de la franja translúcida.
         pos = np.searchsorted(np.flatnonzero(cielo), exterior[escapes])
-        direccion[pos] = atras[escapes, :3]
+        direccion[pos] = atras[escapes, :3]  # Solo cambia el cielo detrás del borde.
     rgb, firmar = preparar_fondo(fondo, resolucion, cielo, direccion)
     del direccion
     if exposicion_cielo != 1.:
@@ -214,7 +236,7 @@ def preparar_cuadros(a, inclinacion, resolucion, radio, fov, r_out, fondo, cache
 
     flujo = _flujo(a, r_out)
     capas = []
-    if secundario.any():
+    if secundario.any():  # Cada capa conserva su propio retardo de emisión.
         campos = _campos(atras[secundario], a, flujo, r_out, ancho, exposicion)
         capas.append((exterior[secundario], campos))
     del atras
@@ -225,6 +247,7 @@ def preparar_cuadros(a, inclinacion, resolucion, radio, fov, r_out, fondo, cache
     paleta = _paleta()
 
     def cuadro(t_obs):
+        """Genera la imagen en el tiempo de observación t_obs sin alterar el fondo compartido."""
         imagen = rgb.copy()
         for pixeles, campos in capas:
             _colores(imagen.reshape(-1, 3), pixeles, t_obs, ruido, offsets, paleta, vida, contraste, *campos)
@@ -236,10 +259,36 @@ def preparar_cuadros(a, inclinacion, resolucion, radio, fov, r_out, fondo, cache
 def main(a=0.9, inclinacion=77., resolucion=(480, 270), radio=35., fov=33., r_out=16., fondo="cielo", fps=30, segundos=6., 
          velocidad=10., ani=True, save=False, show=True, cache=True, borde=.35, exposicion=1., exposicion_cielo=.6, espesor=.06,
          vida=.30, contraste=.48, semilla=27):
-    """espesor es el máximo H/r de la fotosfera. Para el plano original usá 0.
-    vida aproxima el tiempo de decorrelación en órbitas locales.
-    contraste controla la dispersión logarítmica. Con 0 se ve el flujo liso.
-    semilla determina el patrón inicial y su evolución.
+    """Renderiza una imagen o una animación del disco de Kerr en unidades M = 1.
+
+    Parámetros
+    ----------
+    a : float
+        Giro del agujero negro, con -1 < a < 1.
+    inclinacion, fov : float
+        Ángulo desde el eje de giro y campo visual vertical, en grados.
+    resolucion : tuple
+        Ancho y alto de salida. El MP4 requiere dimensiones pares.
+    radio, r_out : float
+        Radios de la cámara y del borde exterior. El borde interior es el ISCO.
+    fondo : str
+        Panorama o grilla esférica detrás del disco.
+    fps, segundos, velocidad : float
+        Cadencia y duración del video. velocidad mide el avance de tiempo
+        coordenado por segundo de reproducción.
+    ani, save, show, cache : bool
+        Activan la animación, la exportación, la vista previa y la caché de mapas.
+        Al guardar se omite la vista previa.
+    borde, espesor : float
+        Fracción radial translúcida y máximo H/r de la fotosfera. Con espesor
+        cero se recupera el disco ecuatorial.
+    exposicion, exposicion_cielo : float
+        Escalas de brillo del disco y del panorama.
+    vida, contraste : float
+        Tiempo de decorrelación en órbitas locales y dispersión logarítmica de
+        la textura. Con contraste cero se ve el flujo liso.
+    semilla : int
+        Fija la realización del ruido y su evolución.
     """
     
     if not -1 < a < 1 or not isco(a) < r_out < radio:
@@ -251,6 +300,7 @@ def main(a=0.9, inclinacion=77., resolucion=(480, 270), radio=35., fov=33., r_ou
     generar = preparar_cuadros(a, inclinacion, resolucion, radio, fov, r_out, fondo, cache, borde, exposicion, exposicion_cielo, espesor, vida, contraste, semilla)
 
     def cuadro(i):
+        """Convierte el índice de cuadro a tiempo coordenado según velocidad y fps."""
         return generar(velocidad*i/fps if ani else 0.)
 
     if save:

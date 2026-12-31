@@ -1,3 +1,5 @@
+"""Reducción del sensor por simetría esférica y reconstrucción de los rayos escapados."""
+
 from typing import NamedTuple
 
 import numpy as np
@@ -16,15 +18,18 @@ class MapaRayos(NamedTuple):
 
 
 def reducir_sensor(camara):
-    """Radios exactos de la grilla de Camara.rays_directions, sin formar N rayos."""
+    """Agrupa los píxeles que tienen la misma pendiente respecto de la radial.
+
+    Devuelve los ejes enteros, los índices del cuadrante y las pendientes.
+    Como linspace incluye ambos extremos, la razón entre los pasos horizontal
+    y vertical es (w/h)(h-1)/(w-1) para un sensor de ancho w y alto h.
+    """
     w, h = camara.width, camara.height
     if min(w, h) < 2 or not 0 < camara.fov < np.pi:
         raise ValueError("Se requiere un sensor de al menos 2x2 y 0 < fov < pi.")
     if not np.array_equal(camara.foward, [-1., 0., 0.]):
         raise ValueError("La cámara debe apuntar radialmente hacia el centro.")
 
-    # linspace incluye ambos extremos. En un rectángulo los pasos X e Y
-    # difieren por el factor (w/h)*(h-1)/(w-1).
     ax, ay = w*(h-1), h*(w-1)
     divisor = int(np.gcd(ax, ay))
     ax, ay = ax//divisor, ay//divisor
@@ -32,10 +37,8 @@ def reducir_sensor(camara):
     x = (2*np.arange(w, dtype=np.int64) - (w-1))*ax
     y = (2*np.arange(h, dtype=np.int64) - (h-1))*ay
 
-    # Un cuadrante incluye todos los radios, incluso los ejes si w o h son impares.
-    xx, yy = x[None, w//2:], y[h//2:, None]
-    if ((w-1)*ax)**2 + ((h-1)*ay)**2 > np.iinfo(np.int64).max:
-        # Para proporciones coprimas grandes quedan las reflexiones del cuadrante.
+    xx, yy = x[None, w//2:], y[h//2:, None]  # El cuadrante incluye los ejes de los sensores impares.
+    if ((w-1)*ax)**2 + ((h-1)*ay)**2 > np.iinfo(np.int64).max:  # Si r² desborda, se usan solo las reflexiones.
         ids = np.arange(xx.size * yy.size, dtype=np.int32).reshape(yy.size, xx.size)
         pendiente = np.hypot(xx, yy) * (np.tan(camara.fov/2) / (ay*(h-1)))
         return x, y, ids, pendiente.ravel()
@@ -48,7 +51,7 @@ def reducir_sensor(camara):
 
 @njit
 def reconstruir(x, y, ids, right, up, estados, puntos, vectores):
-    """Expande los resultados ecuatoriales en orden de píxel. Solo guarda escapes."""
+    """Rota cada órbita hacia su plano y ordena los escapes por filas de la imagen."""
     w, h = len(x), len(y)
     status = np.empty(w*h, dtype=np.int8)
     n = 0
@@ -67,8 +70,7 @@ def reconstruir(x, y, ids, right, up, estados, puntos, vectores):
             if status[i*w+j] != STATUS_ESCAPE:
                 continue
             k = ids[abs(2*i-h+1)//2, abs(2*j-w+1)//2]
-            radio = np.sqrt(float(x[j])**2 + float(y[i])**2)
-            # En theta=pi/2 y phi=0 las bases espaciales son (X, -Z, Y).
+            radio = np.sqrt(float(x[j])**2 + float(y[i])**2)  # La base espacial ecuatorial es (X, -Z, Y).
             ty = (x[j]*right[2] + y[i]*up[2])/radio if radio else 0.
             tz = -(x[j]*right[1] + y[i]*up[1])/radio if radio else 0.
             if puntos is not None:
@@ -83,7 +85,11 @@ def reconstruir(x, y, ids, right, up, estados, puntos, vectores):
 
 
 def trazar_orbital(metrica, camara, tetrada, *, eventos, **opciones):
-    """Expande las órbitas ecuatoriales en la pantalla."""
+    """Traza una órbita por pendiente y reconstruye la imagen para un observador estático.
+
+    La cámara debe apuntar al centro y la tétrada debe coincidir con la base
+    estática ecuatorial. El resultado conserva el estado de todos los píxeles.
+    """
 
     _, r0, theta, phi = camara.posicion
     A, B = coeficientes_estaticos(metrica, r0)

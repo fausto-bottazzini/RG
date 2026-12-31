@@ -1,3 +1,10 @@
+"""Trazado de geodésicas nulas de Kerr por separación en tiempo de Mino, con M = 1.
+
+La variable radial es u = 1/r y la polar es z = cos(theta). Para el cielo se
+integra hasta el escape. Para el disco se localiza además la primera entrada
+en la fotosfera y se calcula el corrimiento de frecuencia.
+"""
+
 import numpy as np
 from numba import njit, prange
 
@@ -5,10 +12,15 @@ _NODOS, _PESOS = np.polynomial.legendre.leggauss(16)
 _ORDEN = 16
 
 
+## Movimiento radial y angular
+
 @njit
 def _retorno(u0, limite, e2, b, k, d):
-    # P(u) = (du/dlambda_Mino)^2 = E² + b u² + 2 K u³ - d u⁴.
-    # El primer mínimo acota la raíz de retorno desde el exterior.
+    """Busca el primer retorno radial por bisección y devuelve cero si no hay retorno exterior.
+
+    El primer mínimo de P(u) = E² + b u² + 2 k u³ - d u⁴ acota la raíz accesible
+    desde la cámara. P es el cuadrado de la derivada de u en tiempo de Mino.
+    """
     disc = 9*k*k + 8*b*d
     if b >= 0 or disc <= 0:
         return 0.
@@ -27,12 +39,17 @@ def _retorno(u0, limite, e2, b, k, d):
 
 @njit
 def _giro(u, a, E, L):
+    """Evalúa la contribución radial al cambio de azimut por unidad de tiempo de Mino."""
     return a*u*(2*E - a*L*u)/(1 - 2*u + a*a*u*u)
 
 
 @njit
 def _tramo(u, p, a, E, L, b, k, d):
-    # u = p - x². Factorizar P(p-x²)/x² evita la resta cerca del retorno.
+    """Integra el tiempo de Mino y el giro radial entre u y el retorno p.
+
+    La sustitución u = p - x² y la factorización de P(p - x²)/x² evitan
+    restar términos casi iguales al aproximarse al punto de retorno.
+    """
     c0 = -2*p*(b + p*(3*k - 2*d*p))
     c1 = b + 6*p*(k - d*p)
     c2 = 4*d*p - 2*k
@@ -41,8 +58,7 @@ def _tramo(u, p, a, E, L, b, k, d):
     fin = np.sqrt(p-u)
     x0 = 0.
     x1 = min(fin, np.sqrt(c0/max(abs(c1), 1.e-30)))
-    # Subdividir también si el periastro está muy cerca del horizonte.
-    x1 = min(x1, np.sqrt(1/(1+np.sqrt(1-a*a)) - p))
+    x1 = min(x1, np.sqrt(1/(1+np.sqrt(1-a*a)) - p))  # Refina la cuadratura si el retorno está cerca del horizonte.
     if not x1 > 0:
         return np.nan, np.nan
     tiempo = giro = 0.
@@ -60,9 +76,12 @@ def _tramo(u, p, a, E, L, b, k, d):
 
 @njit
 def _angular(t, s, c, pt, l, j2, A, serie):
-    # n = (sin(theta) cos(psi), sin(theta) sin(psi), cos(theta)),
-    # psi' = L/sin²(theta). La parte radial del azimut se añade al final.
-    # n'' = -(J² + 2 A z²)n + A z e_z. Regular incluso en los polos.
+    """Propaga la dirección polar y su derivada durante un tiempo de Mino t.
+
+    Se usa n = (sin(theta) cos(psi), sin(theta) sin(psi), cos(theta)), con
+    psi' = L/sin²(theta). La ecuación n'' = -(J² + 2 A z²)n + A z e_z
+    es regular en los polos. El giro radial se agrega al final.
+    """
     pasos = max(1, int(np.ceil(t*np.sqrt(j2+4*A)/.55)))
     h = t/pasos
     x, y, z = s, 0., c
@@ -71,8 +90,7 @@ def _angular(t, s, c, pt, l, j2, A, serie):
     for _ in range(pasos):
         X[0], Y[0], Z[0] = x, y, z
         X[1], Y[1], Z[1] = vx, vy, vz
-        # Coeficientes de Taylor. Los productos de series son convoluciones.
-        for i in range(_ORDEN-1):
+        for i in range(_ORDEN-1):  # Los productos de series se calculan por convolución.
             zz = 0.
             for m in range(i+1):
                 zz += Z[m]*Z[i-m]
@@ -94,14 +112,20 @@ def _angular(t, s, c, pt, l, j2, A, serie):
     return x, y, z, vx, vy, vz
 
 
+## Rayos de la cámara y mapa del cielo
+
 @njit
 def _constantes(a, s, c, r, dx, dy):
+    """Obtiene las constantes de movimiento y los coeficientes radiales de un píxel.
+
+    La cámara es estática y el rayo se integra hacia el pasado. La variable l
+    representa L_z/sin(theta) y se calcula directamente en la tétrada.
+    """
     sigma = r*r + a*a*c*c
     delta = r*r - 2*r + a*a
     E = -np.sqrt(1 - 2*r/sigma)
     escala = 1/np.sqrt(1 + dx*dx + dy*dy)
     pt = np.sqrt(sigma)*dy*escala
-    # l = L_z/sin(theta) evaluado directamente en la tétrada estática.
     l = -(2*a*r*s/sigma + np.sqrt(delta)*dx*escala)/E
     L = l*s
     A = (a*E)**2
@@ -113,6 +137,7 @@ def _constantes(a, s, c, r, dx, dy):
 
 @njit
 def _rayo(a, s, c, r, u, dx, dy, serie):
+    """Devuelve la dirección de escape en los ejes del cielo o el vector nulo para captura."""
     E, pt, l, L, A, j2, k, b, d = _constantes(a, s, c, r, dx, dy)
     limite = 1/(1 + np.sqrt(1-a*a) + 1.e-3)
     p = _retorno(1/r, limite, E*E, b, k, d)
@@ -123,8 +148,7 @@ def _rayo(a, s, c, r, u, dx, dy, serie):
     if not np.isfinite(t1+t2+g1+g2):
         return np.nan, np.nan, np.nan
     x, y, z, vx, vy, vz = _angular(t1+t2, s, c, pt, l, j2, A, serie)
-    # Misma dirección cartesiana a radio finito que RayTracingRenderer.
-    vr = np.sqrt(E*E + u*u*(b + u*(2*k-d*u)))
+    vr = np.sqrt(E*E + u*u*(b + u*(2*k-d*u)))  # Dirección a radio finito, como en el trazador general.
     giro = _giro(u, a, E, L)
     X = vr*x + u*(vx - giro*y)
     Y = vr*y + u*(vy + giro*x)
@@ -136,6 +160,7 @@ def _rayo(a, s, c, r, u, dx, dy, serie):
 
 @njit(parallel=True, cache=True)
 def _trazar(a, s, c, r, u, xs, ys, mapa):
+    """Calcula en paralelo las filas solicitadas y reutiliza las series dentro de cada fila."""
     for i in prange(len(ys)):
         serie = np.empty((4, _ORDEN+1))
         for j in range(len(xs)):
@@ -144,6 +169,7 @@ def _trazar(a, s, c, r, u, xs, ys, mapa):
 
 
 def _sensor(a, inclinacion, resolucion, radio, fov, r_max):
+    """Valida la cámara y obtiene el seno y coseno de su inclinación y las pendientes del sensor."""
     if len(resolucion) != 2 or any(not isinstance(n, (int, np.integer)) or n < 2 for n in resolucion):
         raise ValueError("Se requiere una resolución entera de al menos 2 × 2.")
     if not -1 < a < 1 or not 0 <= inclinacion <= 180 or not 0 < fov < 180:
@@ -156,8 +182,7 @@ def _sensor(a, inclinacion, resolucion, radio, fov, r_max):
     if radio*radio + (a*c)**2 <= 2*radio:
         raise ValueError("La cámara estática debe quedar fuera de la ergosfera.")
 
-    # Reproducir Camara.rays_local() con filas invertidas sin armar estados de 8 componentes.
-    ancho, alto = resolucion
+    ancho, alto = resolucion  # Mismo muestreo que la cámara, con las filas invertidas.
     h = np.tan(np.deg2rad(fov)/2)
     w = (ancho/alto)*h
     xs = np.linspace(-w, w, ancho)
@@ -166,14 +191,18 @@ def _sensor(a, inclinacion, resolucion, radio, fov, r_max):
 
 
 def mapa_cielo(a, inclinacion, resolucion, *, radio=35., fov=57., r_max=1000.):
-    """Direcciones del cielo en Kerr (M=1). El vector cero indica captura."""
+    """Calcula un mapa de direcciones de forma (alto, ancho, 3) para el cielo de Kerr.
+
+    resolucion se da como (ancho, alto). inclinacion y fov se expresan en grados.
+    Cada píxel contiene (vx, -vz, vy) al llegar a r_max o ceros si hay captura.
+    En el ecuador y en los polos basta con integrar la mitad de las filas.
+    """
     s, c, xs, ys = _sensor(a, inclinacion, resolucion, radio, fov, r_max)
     ancho, alto = resolucion
     mapa = np.empty((alto, ancho, 3), dtype=np.float32)
     filas = (alto+1)//2 if s == 0 or c == 0 else alto
     _trazar(float(a), s, c, float(radio), 1./r_max, xs, ys[:filas], mapa)
 
-    # El cielo de RG usa (vx, -vz, vy). Reflejar direcciones antes de aplicar el fondo.
     if c == 0:  # Cámara ecuatorial. Reflexión respecto del plano ecuatorial.
         mapa[filas:] = mapa[:alto//2][::-1]
         mapa[filas:, :, 1] *= -1
@@ -185,6 +214,8 @@ def mapa_cielo(a, inclinacion, resolucion, *, radio=35., fov=57., r_max=1000.):
         raise RuntimeError("Hay rayos sin resolver. Se conserva el mapa anterior.")
     return mapa
 
+
+## Propagación hasta la fotosfera
 
 @njit
 def _serie_cubica(x, v, b, c, d, X, X2):
@@ -203,6 +234,7 @@ def _serie_cubica(x, v, b, c, d, X, X2):
 
 @njit
 def _evaluar(X, h):
+    """Evalúa una serie de Taylor y su derivada en h mediante el esquema de Horner."""
     x, v = X[-1], 0.
     for i in range(_ORDEN-1, -1, -1):
         v, x = h*v+x, h*x+X[i]
@@ -214,8 +246,11 @@ _X_DISCO, _W_DISCO = np.polynomial.legendre.leggauss(8)
 
 @njit
 def _integrales(U, Z2, h, a, E, L):
-    # dphi/dlambda = L/sin²(theta) + giro(u). La parte angular la da _angular.
-    # dt/dlambda = E*(r²+a²z²) + 2r*[E*(r²+a²)-aL]/Delta.
+    """Integra los incrementos de tiempo coordenado y azimut radial en un paso h.
+
+    La parte angular de phi se integra en _angular. El tiempo usa la suma de
+    E(r² + a²z²) y 2r[E(r² + a²) - aL]/Delta en tiempo de Mino.
+    """
     tiempo = giro = 0.
     for j in range(len(_X_DISCO)):
         u, _ = _evaluar(U, .5*h*(1+_X_DISCO[j]))
@@ -231,8 +266,11 @@ def _integrales(U, Z2, h, a, E, L):
 
 @njit
 def _altura(u, rin, q, escala):
-    # z = cos(theta). H(r) proporcional a (1-sqrt(rin/r))*(1-r/rout).
-    # Se prolonga con signo fuera del disco para acotar las raíces de cada cara.
+    """Devuelve H/r y su derivada respecto de u para el perfil de la fotosfera.
+
+    La altura es proporcional a (1 - sqrt(rin/r))(1 - r/rout). Su prolongación
+    con signo fuera del disco permite localizar las raíces de ambas caras.
+    """
     x = rin*u
     raiz = np.sqrt(max(x, 1.e-30))
     altura = escala*(x-q)*(1-raiz)
@@ -242,16 +280,18 @@ def _altura(u, rin, q, escala):
 
 @njit
 def _entrada(U, Z, h, cara, f0, f1, d0, d1, rin, q, escala):
-    """Raíz entrante de cara*cos(theta)-H/r. Una salida no es otro impacto."""
+    """Busca una entrada por la cara indicada y devuelve infinito si no hay impacto.
+
+    Se comprueban también los extremos interiores del paso para detectar rayos
+    rasantes que entran y salen sin cambiar el signo entre los extremos.
+    """
     lo, hi = 0., h
     if not (f0 > 0. and f1 <= 0.):
-        # Un rayo rasante puede entrar y salir dentro del mismo paso.
         minimo = f0 > 0. and f1 > 0. and d0 < 0. < d1
         maximo = f0 <= 0. and f1 <= 0. and d0 > 0. > d1
         if not (minimo or maximo):
             return np.inf
-        # Descartar extremos lejanos antes de refinar la derivada.
-        if min(abs(f0), abs(f1)) > 2*h*max(abs(d0), abs(d1)):
+        if min(abs(f0), abs(f1)) > 2*h*max(abs(d0), abs(d1)):  # Descarta extremos alejados de la superficie.
             return np.inf
         izq, der = 0., h
         for _ in range(22):
@@ -289,12 +329,19 @@ def _entrada(U, Z, h, cara, f0, f1, d0, d1, rin, q, escala):
     return t if q <= rin*ut <= 1. else np.inf
 
 
+## Impactos y mapa del disco
+
 @njit
 def _impacto(a, s, c, r, dx, dy, rin, rout, serie, saltar, escala):
+    """Integra u y z hasta la entrada en el disco y devuelve (t, r, phi, g).
+
+    Con saltar=True se omite la primera entrada. Para una fotosfera de espesor
+    finito se aproxima la rotación por la kepleriana al mismo r y se normaliza
+    la cuadrivelocidad del emisor en la latitud real del impacto.
+    """
     E, pt, l, L, A, j2, k, b, d = _constantes(a, s, c, r, dx, dy)
-    # Q <= 0 excluye cruces transversales del ecuador.
     vacio = (0., 0., 0., 0.)
-    if escala == 0. and pt*pt + c*c*(l*l-A) <= 0:
+    if escala == 0. and pt*pt + c*c*(l*l-A) <= 0:  # Q no positiva excluye cruces transversales del ecuador.
         return vacio
     u = 1/r
     v = np.sqrt(max(0., E*E+u*u*(b+u*(2*k-d*u))))
@@ -309,15 +356,13 @@ def _impacto(a, s, c, r, dx, dy, rin, rout, serie, saltar, escala):
     lam = tiempo = giro = 0.
     paso = .5/np.sqrt(max(4., j2+4*A))
     for _ in range(512):
-        # El límite radial controla la cuadratura de t y phi cerca de sus polos.
-        h = min(paso, u/(abs(v)+1.e-15), .6*(uh-u)/(abs(v)+1.e-15))
+        h = min(paso, u/(abs(v)+1.e-15), .6*(uh-u)/(abs(v)+1.e-15))  # Acota el paso cerca del horizonte.
         _serie_cubica(u, v, b, 3*k, -2*d, U, U2)
         _serie_cubica(z, vz, b, 0., -2*A, Z, Z2)
         un, vn = _evaluar(U, h)
         zn, vzn = _evaluar(Z, h)
-        # Buscar entradas en ambas caras, sin confundir los cruces del plano medio.
         if not ((max(u, un) < 1/rout and v*vn >= 0) or min(u, un) > 1/rin):
-            alt0, dh0 = _altura(u, rin, q, escala)
+            alt0, dh0 = _altura(u, rin, q, escala)  # Se buscan entradas en ambas caras.
             alt1, dh1 = _altura(un, rin, q, escala)
             arriba = _entrada(U, Z, h, 1., z-alt0, zn-alt1, vz-dh0*v, vzn-dh1*vn, rin, q, escala)
             abajo = _entrada(U, Z, h, -1., -z-alt0, -zn-alt1, -vz-dh0*v, -vzn-dh1*vn, rin, q, escala)
@@ -332,9 +377,7 @@ def _impacto(a, s, c, r, dx, dy, rin, rout, serie, saltar, escala):
                 x, y, _, _, _, _ = _angular(lam+t, s, c, pt, l, j2, A, serie)
                 phi = np.arctan2(y, x) + giro + dg
                 ri = 1/ui
-                # Rotación kepleriana aproximada a igual r. Normalización local
-                # de u^mu con la métrica de Kerr en la latitud de la fotosfera.
-                omega = 1/(ri**1.5+a)
+                omega = 1/(ri**1.5+a)  # Rotación kepleriana aproximada en la fotosfera.
                 seno2 = 1-zi*zi
                 sigma = ri*ri + (a*zi)**2
                 inv_ut = np.sqrt(1 - (ri*ri+a*a)*seno2*omega**2 - 2*ri/sigma*(1-a*omega*seno2)**2)
@@ -352,6 +395,7 @@ def _impacto(a, s, c, r, dx, dy, rin, rout, serie, saltar, escala):
 
 @njit(parallel=True, cache=True)
 def _trazar_disco(a, s, c, r, u, xs, ys, rin, rout, ids, mapa, escala):
+    """Calcula en paralelo los impactos y completa con el cielo los rayos que no tocan el disco."""
     segundo = len(ids) > 0
     for i in prange(len(mapa)):
         serie = np.empty((4, _ORDEN+1))
@@ -366,11 +410,15 @@ def _trazar_disco(a, s, c, r, u, xs, ys, rin, rout, ids, mapa, escala):
 
 def mapa_disco(a, inclinacion, resolucion, *, radio=35., fov=33., r_max=1000.,
                r_in, r_out, segundo_cruce=None, espesor=0.):
-    """Primer impacto en el disco, o lo que hay detrás en los píxeles indicados.
+    """Calcula el primer impacto en el disco o el fondo detrás de los píxeles indicados.
 
-    espesor es el máximo de H/r. Cero recupera el disco ecuatorial.
-    Cada fila contiene (t, r, phi, g), (vx, -vz, vy, 0) si escapa o ceros
-    si se captura. segundo_cruce recibe índices planos de impactos primarios.
+    espesor es el máximo H/r. Cero recupera el disco ecuatorial. La resolución
+    se da como (ancho, alto) y la cámara usa ángulos en grados.
+
+    El mapa tiene forma (alto, ancho, 4). Con segundo_cruce se reciben índices
+    planos y se devuelve una fila por índice. Cada fila contiene (t, r, phi, g)
+    para un impacto, (vx, -vz, vy, 0) para un escape o ceros para una captura.
+    g es la frecuencia observada dividida por la frecuencia emitida.
     """
     s, c, xs, ys = _sensor(a, inclinacion, resolucion, radio, fov, r_max)
     if not 1 + np.sqrt(1-a*a) + .001 < r_in < r_out < radio:

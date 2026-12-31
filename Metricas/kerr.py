@@ -1,9 +1,18 @@
+"""Geometría estacionaria y axial de Kerr en unidades G = c = 1."""
+
 import sympy as sp
 from Tensores.metrica import Metrica
 from Tensores.tensor import Tensor
 
 class Kerr(Metrica):
+    """Métrica de Kerr en coordenadas de Boyer–Lindquist (t, r, theta, phi).
+
+    La signatura es (-, +, +, +). El término cruzado del elemento de línea
+    lleva un factor dos porque g[t, phi] y g[phi, t] son iguales.
+    """
+
     def __init__(self, M, a):
+        """Fija la masa M y el momento angular específico a = J/M."""
         super().__init__()
         t, r, theta, phi = sp.symbols("t r theta phi", real=True)
         self.coords = (t, r, theta, phi)
@@ -11,6 +20,7 @@ class Kerr(Metrica):
         self.params["a"] = a
 
     def tensor_metrico(self):
+        """Construye los componentes covariantes a partir de Sigma y Delta."""
         M = self.params["M"]
         a = self.params["a"]
         _, r, theta, _ = self.coords
