@@ -4,7 +4,7 @@
   <a href="Plots/graficos/raytracing/kerr_disco.mp4"><img src="Plots/graficos/raytracing/kerr_disco.webp" alt="Disco de acreción en rotación alrededor de un agujero negro de Kerr, con el lado izquierdo más brillante"></a>
 </p>
 
-> *Disco de acreción alrededor de un agujero negro de Kerr · $`a/M=0.9`$ · inclinación de $`77^\circ`$*
+> *Disco de acreción alrededor de un agujero negro de Kerr · a/M = 0,9 · inclinación de 77°*
 >
 > *El arco superior muestra la parte del disco que queda detrás del agujero negro. A la izquierda, el gas se acerca a la cámara y su luz llega con mayor intensidad.*
 >
@@ -36,10 +36,23 @@ Para profundizar en la relación entre la métrica, la curvatura y el movimiento
 
 ## Tres formas de mirar la misma física
 
-| [Geometría espacial](Plots/Embedding/README.md) | [Partículas de prueba](Visualizador/README.md) | [Luz recibida por la cámara](Plots/RayTracing/README.md) |
-|:---:|:---:|:---:|
-| [<img src="Plots/graficos/portada/kerr_orbitas.webp" width="310" alt="Órbitas sobre una sección ecuatorial de Kerr">](Plots/Embedding/README.md) | [<img src="Plots/graficos/portada/kerr_particulas.webp" width="310" alt="Partículas que orbitan alrededor del horizonte de Kerr">](Visualizador/README.md) | [<img src="Plots/graficos/portada/kerr_cielo.webp" width="310" alt="Rotación lenta de la Vía Láctea detrás de la lente de Kerr">](Plots/RayTracing/README.md) |
-| ¿Qué cambia al orbitar a favor o en contra del giro del agujero negro? | ¿Cómo se mueven las partículas fuera del plano ecuatorial? | ¿De qué dirección del cielo viene cada rayo? |
+<table>
+  <tr>
+    <th width="33.33%" align="center"><a href="Plots/Embedding/README.md">Geometría espacial</a></th>
+    <th width="33.33%" align="center"><a href="Visualizador/README.md">Partículas de prueba</a></th>
+    <th width="33.33%" align="center"><a href="Plots/RayTracing/README.md">Luz recibida por la cámara</a></th>
+  </tr>
+  <tr>
+    <td align="center"><a href="Plots/Embedding/README.md"><img src="Plots/graficos/portada/kerr_orbitas.webp" width="310" alt="Órbitas sobre una sección ecuatorial de Kerr"></a></td>
+    <td align="center"><a href="Visualizador/README.md"><img src="Plots/graficos/portada/kerr_particulas.webp" width="310" alt="Partículas que orbitan alrededor del horizonte de Kerr"></a></td>
+    <td align="center"><a href="Plots/RayTracing/README.md"><img src="Plots/graficos/portada/kerr_cielo.webp" width="310" alt="Rotación lenta de la Vía Láctea detrás de la lente de Kerr"></a></td>
+  </tr>
+  <tr>
+    <td align="center">¿Qué cambia al orbitar a favor o en contra del giro del agujero negro?</td>
+    <td align="center">¿Cómo se mueven las partículas fuera del plano ecuatorial?</td>
+    <td align="center">¿De qué dirección del cielo viene cada rayo?</td>
+  </tr>
+</table>
 
 ## Mapa del repositorio
 
@@ -97,4 +110,8 @@ El motor está diseñado para ejecutarse íntegramente en **CPU**. Algunos pará
 
 Una implementación para **GPU** podría acelerar el trazado al procesar muchos rayos en paralelo. Para aprovecharla habría que adaptar la distribución del trabajo y el acceso a memoria, especialmente porque algunos rayos necesitan muchos más pasos de integración que otros.
 
-Los [panoramas y sus créditos](Plots/RayTracing/fondos/README.md) incluyen el mapa estelar de la portada y la Vía Láctea de ESO/S. Brunier que gira detrás de la lente de Kerr.
+## Licencia y créditos
+
+El código y la documentación original de RG se distribuyen bajo la [licencia MIT](LICENSE).
+
+Los panoramas de ESO/S. Brunier y NASA SVS / Ernie Wright conservan sus propias condiciones de uso. Consultá las [fuentes y los créditos de los fondos](Plots/RayTracing/fondos/README.md) antes de reutilizarlos o publicar imágenes y videos que los incluyan.

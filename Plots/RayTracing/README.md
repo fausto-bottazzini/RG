@@ -10,7 +10,7 @@
   <a href="../graficos/raytracing/schwarzschild_orbita.mp4"><img src="../graficos/raytracing/schwarzschild_orbita.webp" alt="Cielo de la Vía Láctea desviado por Schwarzschild junto a un plano de la órbita con la posición y la apertura de la cámara"></a>
 </p>
 
-> *El punto naranja recorre una órbita de radio $`35M`$ en 48 segundos. Las dos líneas muestran el campo visual de $`57^\circ`$. El círculo blanco representa el horizonte. Su radio de $`2M`$ está a escala con la órbita de la cámara.*
+> *El punto celeste recorre una órbita de radio 35 M en 48 segundos. Las dos líneas muestran el campo visual de 57°. El círculo blanco representa el horizonte. Su radio de 2 M está a escala con la órbita de la cámara.*
 >
 > [Ver el MP4](../graficos/raytracing/schwarzschild_orbita.mp4) · Cielo de [ESO/S. Brunier](fondos/README.md), reproyectado por RG.
 
@@ -51,7 +51,7 @@ Para probar el efecto del núcleo regular, usá `python Plots/RayTracing/lensing
 |:---:|:---:|
 | [![Meridianos y paralelos desviados en Kerr](../graficos/raytracing/kerr_grilla_esferica.png)](../graficos/raytracing/kerr_grilla_esferica.png) | [![Imagen de la Vía Láctea sobre el mismo mapa de Kerr](../graficos/raytracing/kerr_cielo.png)](../graficos/raytracing/kerr_cielo.png) |
 
-> *La misma cámara observa dos fondos con $`a=0.9`$, inclinación de $`77^\circ`$, radio $`35M`$ y apertura de $`47^\circ`$. La grilla permite seguir las distorsiones que cuesta identificar en la Vía Láctea.*
+> *La misma cámara observa dos fondos con a = 0,9, inclinación de 77°, radio de 35 M y apertura de 47°. La grilla permite seguir las distorsiones que cuesta identificar en la Vía Láctea.*
 
 Fijate en el contorno de la sombra. **El lado izquierdo se ve más plano que el derecho** y el centro de la sombra está desplazado hacia la derecha del encuadre. Los fotones que giran a favor y en contra de la rotación del agujero negro tienen distintas condiciones de captura. Esta asimetría se aprecia mejor cuando miramos cerca del plano ecuatorial y disminuye al acercarnos al eje. [Perlick y Tsupko explican la forma de la sombra de Kerr](https://arxiv.org/pdf/2105.07101#page=22).
 
@@ -69,11 +69,13 @@ Para una sola vista usá `fondo="estrellas"` en lugar de `fondos`. Los panoramas
 
 ### Kerr casi desde el eje
 
-<p align="center">
-  <a href="../graficos/raytracing/kerr_cenital.png"><img src="../graficos/raytracing/kerr_cenital.png" width="640" alt="Grilla esférica vista a una décima de grado del eje de Kerr. Los meridianos se retuercen al acercarse a la sombra."></a>
-</p>
+| Grilla esférica | Vía Láctea |
+|:---:|:---:|
+| [![Los meridianos se retuercen al acercarse a la sombra de Kerr](../graficos/raytracing/kerr_cenital.png)](../graficos/raytracing/kerr_cenital.png) | [![La franja luminosa de la Vía Láctea forma un anillo alrededor de la sombra casi circular](../graficos/raytracing/kerr_cenital_cielo.png)](../graficos/raytracing/kerr_cenital_cielo.png) |
 
-> *Inclinación de $`0.1^\circ`$ respecto del eje, $`a=0.9`$, cámara a $`35M`$ y apertura de $`54^\circ`$. La imagen usa una grilla esférica con cuatro muestras por píxel.*
+> *Cámara a 0,1° del eje de Kerr, con a = 0,9, radio de 35 M y apertura de 54°. Las dos vistas usan el mismo mapa de rayos y cuatro muestras por píxel. A la derecha, el centro de la Vía Láctea queda detrás del agujero negro.*
+>
+> Cielo de [ESO/S. Brunier](fondos/README.md), orientado y reproyectado por RG.
 
 La sombra vuelve a verse casi circular. Para reconocer el **arrastre de referencia** (*frame dragging*), seguí los meridianos desde el borde de la imagen hacia el centro. A medida que se acercan a la sombra, se retuercen en el sentido que impone el giro de Kerr. El [campo de flechas del embedding](../Embedding/README.md#kerr--arrastre-de-referencia) muestra cómo cambia con el radio la velocidad angular de un observador de momento angular nulo.
 

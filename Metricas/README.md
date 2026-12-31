@@ -36,7 +36,7 @@ Para $`M>0`$, el horizonte está en $`2M`$. La órbita circular de luz está en 
 
 ```math
 f(r)=1-\frac{2M}{r}+\frac{Q^2}{r^2},
-\qquad r_\pm=M\pm\sqrt{M^2-Q^2}.
+\qquad r_{\pm}=M\pm (M^2-Q^2)^{1/2}.
 ```
 
 $`Q`$ parametriza la carga de la fuente. Con $`Q=0`$ recuperamos Schwarzschild. Si $`Q^2>M^2`$ desaparecen las raíces reales. El integrador geodésico describe partículas de prueba sin fuerza de Lorentz.

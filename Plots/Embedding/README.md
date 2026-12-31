@@ -36,7 +36,7 @@ Para conservar el perímetro de cada circunferencia y la distancia radial entre 
 
 ```math
 \begin{aligned}
-\rho(q) &= \sqrt{g_{\phi\phi}(q)}, \\
+\rho(q)^2 &= g_{\phi\phi}(q), \qquad \rho(q)\geq 0, \\
 \left(\frac{\mathrm{d}z}{\mathrm{d}q}\right)^2
 &= \epsilon\left[g_{qq}(q)-
 \left(\frac{\mathrm{d}\rho}{\mathrm{d}q}\right)^2\right].
