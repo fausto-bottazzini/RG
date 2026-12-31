@@ -36,7 +36,7 @@ def coordenadas_cielo(status, direccion, forma, giro=0.0):
     return uv.reshape(*forma, 2)
 
 
-@njit(parallel=True)
+@njit(parallel=True, cache=True)
 def muestrear_cielo(textura, uv, vueltas, ss):
     """Filtrado bilineal periódico en longitud y promedio de ss² subpíxeles."""
     h, w = textura.shape[:2]

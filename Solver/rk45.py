@@ -1,0 +1,76 @@
+from functools import lru_cache
+
+import numpy as np
+import sympy as sp
+from numba import njit
+from scipy.integrate import RK45
+
+_ETAPAS = len(RK45.B) + 1
+
+_A = np.zeros((_ETAPAS, _ETAPAS))
+_A[:-1, :-2] = RK45.A
+_A[-1, :-1] = RK45.B
+
+_B4 = _A[-1] + RK45.E
+
+@lru_cache(maxsize=16)
+def compilar_rk45(variables, aceleraciones):
+    """Reutiliza el paso compilado para las mismas ecuaciones en este proceso."""
+
+    dim = len(aceleraciones)
+
+    # Numba necesita componentes del mismo tipo,
+    # incluso para aceleraciones nulas.
+    expr = tuple(sp.Float(a) if a.is_Number else a for a in aceleraciones)
+    aceleracion = njit(error_model="numpy")(sp.lambdify([variables], expr, "math", cse=True))
+
+    @njit(error_model="numpy")
+    def derivada(y, out):
+        a = aceleracion(y)
+
+        for j in range(dim):
+            out[j] = y[dim + j]
+            out[dim + j] = a[j]
+
+    @njit(error_model="numpy")
+    def paso(y, h, atol, rtol, k1, k7, y5, error):
+        n = 2 * dim
+
+        # Las etapas intermedias se reutilizan de un rayo al siguiente.
+        k = np.empty((_ETAPAS, n))
+        etapa = np.empty(n)
+
+        for i in range(len(y)):
+            derivada(y[i], k[0])
+
+            for p in range(1, _ETAPAS):
+                for j in range(n):
+                    suma = _A[p, 0] * k[0, j]
+
+                    for m in range(1, p):
+                        suma += _A[p, m] * k[m, j]
+
+                    etapa[j] = y[i, j] + h[i] * suma
+
+                derivada(etapa, k[p])
+
+            mayor = 0.
+
+            for j in range(n):
+                k1[i, j] = k[0, j]
+                k7[i, j] = k[-1, j]
+                y5[i, j] = etapa[j]
+
+                suma = _B4[0] * k[0, j]
+
+                for m in range(1, _ETAPAS):
+                    suma += _B4[m] * k[m, j]
+
+                y4 = y[i, j] + h[i] * suma
+
+                escala = atol + rtol * max(abs(y[i, j]), abs(etapa[j]))
+                mayor = np.maximum(mayor, abs(y4 - etapa[j]) / escala)
+
+            error[i] = mayor
+            
+    return paso

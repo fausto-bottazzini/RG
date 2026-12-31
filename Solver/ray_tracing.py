@@ -1,6 +1,7 @@
 import numpy as np
 from dataclasses import dataclass
 from Solver.geodesica import GeodesicaEvaluator
+from Solver.rk45 import compilar_rk45
 import time
 
 # estados
@@ -61,56 +62,83 @@ class SurfaceEvent(RayEvent):
         alpha = np.clip(alpha, 0.0, 1.0)
         return detectado, alpha
 
-class EscapeEvent(SurfaceEvent):
+class CoordinateEvent(SurfaceEvent):
+    """Cruce de una coordenada con un valor fijo."""
+
+    def coordenada(self):
+        raise NotImplementedError
+
+    def value(self, y):
+        j, objetivo = self.coordenada()
+        return y[:, j] - objetivo
+
+    def candidatos(self, y0, y1):
+        return super().detect(y0, y1)
+
+    def valido(self, y):
+        return True
+
+    def refinar(self, y0, y1, k1, k7, h, alpha):
+        j, objetivo = self.coordenada()
+
+        delta = y1 - y0
+        c1 = h[:, None] * k1
+        c2 = 3.0 * delta - 2.0 * c1 - h[:, None] * k7
+        c3 = delta - c1 - c2
+
+        f0 = y0[:, j] - objetivo
+
+        for _ in range(2):
+            f = f0 + alpha * (c1[:, j] + alpha * (c2[:, j] + alpha * c3[:, j]))
+            df = c1[:, j] + alpha * (2.0 * c2[:, j] + 3.0 * alpha * c3[:, j])
+            paso = np.divide(f, df, out=np.zeros_like(f), where=np.abs(df) > EPS)
+            alpha = np.clip(alpha - paso, 0.0, 1.0)
+
+        # Cruces rasantes o falta de convergencia de Newton.
+        residuo = f0 + alpha * (c1[:, j] + alpha * (c2[:, j] + alpha * c3[:, j]))
+
+        for i in np.flatnonzero(np.abs(residuo) > 1e-12 * max(1., abs(objetivo))):
+            from scipy.optimize import brentq
+
+            def evaluar(t):
+                if t == 1.:
+                    return y1[i, j] - objetivo
+                return f0[i] + t * (c1[i, j] + t * (c2[i, j] + t * c3[i, j]))
+
+            alpha[i] = brentq(evaluar, 0., 1., xtol=1e-14)
+
+        a = alpha[:, None]
+        y_hit = y0 + a * (c1 + a * (c2 + a * c3))
+        return y_hit, alpha
+
+class EscapeEvent(CoordinateEvent):
     """Termina el rayo cuando r alcanza r_max."""
     code = STATUS_ESCAPE
+
     def __init__(self, r_max, *, radial_index=1):
         super().__init__(direction=+1)
         self.r_max = float(r_max)
         self.radial_index = int(radial_index)
 
-    def value(self, y):
-        return (y[:, self.radial_index] - self.r_max)
+    def coordenada(self):
+        return self.radial_index, self.r_max
 
-    def refinar(self, y0, y1, k1, k7, h, alpha):
-        """
-        Refina la intersección mediante interpolación
-        cúbica de Hermite y dos iteraciones de Newton.
-        """
-        delta = y1 - y0
-        c1 = h[:, None] * k1
-        c2 = (3.0 * delta - 2.0 * c1 - h[:, None] * k7)
-        c3 = delta - c1 - c2
-        j = self.radial_index
-
-        for _ in range(2):
-            f = (y0[:, j] - self.r_max + alpha * (c1[:, j] + alpha * (c2[:, j] + alpha * c3[:, j])))
-            df = (c1[:, j] + alpha * (2.0 * c2[:, j] + 3.0 * alpha * c3[:, j]))
-            paso = np.divide(f, df, out=np.zeros_like(f), where=np.abs(df) > EPS)
-            alpha = np.clip(alpha - paso, 0.0, 1.0)
-        
-        a = alpha[:, None]
-        y_hit = y0 + a * (c1 + a * (c2 + a * c3))
-
-        return y_hit, alpha
-
-class HorizonEvent(SurfaceEvent):
+class HorizonEvent(CoordinateEvent):
     """Termina el rayo cuando alcanza r_stop."""
     code = STATUS_HORIZON
+
     def __init__(self, r_stop, *, radial_index=1):
         super().__init__(direction=-1)
         self.r_stop = float(r_stop)
         self.radial_index = int(radial_index)
 
-    def value(self, y):
-        return (y[:, self.radial_index] - self.r_stop)
+    def coordenada(self):
+        return self.radial_index, self.r_stop
 
-class DiskEvent(SurfaceEvent):
-    """
-    Detecta el cruce de un disco ecuatorial (theta_disk)
-        r_in <= r_hit <= r_out
-    """
+class DiskEvent(CoordinateEvent):
+    """Detecta el cruce de un disco ecuatorial."""
     code = STATUS_DISK
+
     def __init__(self, r_in, r_out, *, theta_disk=np.pi / 2.0, radial_index=1, theta_index=2):
         super().__init__(direction=0)
         self.r_in = float(r_in)
@@ -119,16 +147,24 @@ class DiskEvent(SurfaceEvent):
         self.radial_index = int(radial_index)
         self.theta_index = int(theta_index)
 
-    def value(self, y):
-        return (y[:, self.theta_index] - self.theta_disk)
+    def coordenada(self):
+        return self.theta_index, self.theta_disk
+
+    def valido(self, y):
+        r = y[:, self.radial_index]
+        return (r >= self.r_in) & (r <= self.r_out)
 
     def detect(self, y0, y1):
-        detectado, alpha = super().detect(y0, y1)
-        y_hit = (y0 + alpha[:, None] * (y1 - y0))
-        r_hit = y_hit[:, self.radial_index]
-        dentro = ((r_hit >= self.r_in) & (r_hit <= self.r_out))
-        detectado &= dentro
-        return detectado, alpha 
+        """Estimación lineal para llamadas directas sin etapas RK45."""
+        detectado, alpha = self.candidatos(y0, y1)
+
+        i = np.flatnonzero(detectado)
+
+        hit = y0[i] + alpha[i, None] * (y1[i] - y0[i])
+
+        detectado[i] = self.valido(hit)
+
+        return detectado, alpha
 
 # solver
 
@@ -144,6 +180,8 @@ class SolverRayTracing:
         self.max_factor = float(max_factor)
         self._coordinate_indices = (self.evaluator._coordinate_indices)
         self._velocity_indices = (self.evaluator._velocity_indices)
+        variables = tuple(metrica.coords) + self.evaluator.rhs_simbolica[:self.dim]
+        self._paso = compilar_rk45(variables, self.evaluator.aceleraciones)
         self._buffers = None
         self.batch_max = int(batch_max)
         if self.batch_max <= 0:
@@ -157,16 +195,8 @@ class SolverRayTracing:
         self._buffers = {
             "capacity": capacity,
             "k1": np.empty(shape),
-            "k2": np.empty(shape),
-            "k3": np.empty(shape),
-            "k4": np.empty(shape),
-            "k5": np.empty(shape),
-            "k6": np.empty(shape),
             "k7": np.empty(shape),
-            "stage": np.empty(shape),
             "y5": np.empty(shape),
-            "y4": np.empty(shape),
-            "scale": np.empty(shape),
             "error_norm": np.empty(capacity, dtype=float),
             "factor": np.empty(capacity, dtype=float),
             "h_trial": np.empty(capacity, dtype=float),
@@ -202,107 +232,15 @@ class SolverRayTracing:
         k4 = self.rhs(y + h * k3)
         return y + (h / 6.0) * (k1 + 2.0*k2 + 2.0*k3 + k4)
 
-    def _rk45(self, y, h): # Dormand-Prince 5(4)
+    def _rk45(self, y, h):
+        """Avanza un paso por rayo y conserva las derivadas de los extremos."""
         n = len(y)
         self._ensure_buffers(n)
         b = self._buffers
-
-        k1 = b["k1"][:n]
-        k2 = b["k2"][:n]
-        k3 = b["k3"][:n]
-        k4 = b["k4"][:n]
-        k5 = b["k5"][:n]
-        k6 = b["k6"][:n]
-        k7 = b["k7"][:n]
-
-        stage = b["stage"][:n]
-
         y5 = b["y5"][:n]
-        y4 = b["y4"][:n]
-
-        scale = b["scale"][:n]
-        error_norm = b["error_norm"][:n]
-
-        h = np.asarray(h, dtype=float)
-
-        h_col = h[:, None]
-
-        self.rhs(y, out=k1)
-
-        np.multiply(k1, 1.0 / 5.0, out=stage)
-        stage *= h_col
-        stage += y
-
-        self.rhs(stage, out=k2)
-
-        np.multiply(k1, 3.0 / 40.0, out=stage)
-        stage += (9.0 / 40.0) * k2
-        stage *= h_col
-        stage += y
-
-        self.rhs(stage, out=k3)
-
-        np.multiply(k1, 44.0 / 45.0, out=stage)
-        stage += (-56.0 / 15.0) * k2
-        stage += (32.0 / 9.0) * k3
-        stage *= h_col
-        stage += y
-
-        self.rhs(stage, out=k4)
-
-        np.multiply(k1, 19372.0 / 6561.0, out=stage)
-        stage += (-25360.0 / 2187.0) * k2
-        stage += (64448.0 / 6561.0) * k3
-        stage += (-212.0 / 729.0) * k4
-        stage *= h_col
-        stage += y
-
-        self.rhs(stage, out=k5)
-
-        np.multiply(k1, 9017.0 / 3168.0, out=stage)
-        stage += (-355.0 / 33.0) * k2
-        stage += (46732.0 / 5247.0) * k3
-        stage += (49.0 / 176.0) * k4
-        stage += (-5103.0 / 18656.0) * k5
-        stage *= h_col
-        stage += y
-
-        self.rhs(stage, out=k6)
-
-        np.multiply(k1, 35.0 / 384.0, out=y5)
-        np.add(y5, (500.0 / 1113.0) * k3, out=y5)
-        np.add(y5, (125.0 / 192.0) * k4, out=y5)
-        np.add(y5, (-2187.0 / 6784.0) * k5, out=y5)
-        np.add(y5, (11.0 / 84.0) * k6, out=y5)
-
-        y5 *= h_col
-        y5 += y
-
-        self.rhs(y5, out=k7)
-
-        np.multiply(k1, 5179.0 / 57600.0, out=y4)
-        np.add(y4, (7571.0 / 16695.0) * k3, out=y4)
-        np.add(y4, (393.0 / 640.0) * k4, out=y4)
-        np.add(y4, (-92097.0 / 339200.0) * k5, out=y4)
-        np.add(y4, (187.0 / 2100.0) * k6, out=y4)
-        np.add(y4, (1.0 / 40.0) * k7, out=y4)
-
-        y4 *= h_col
-        y4 += y
-
-        y4 -= y5
-        np.abs(y4, out=y4)
-        np.abs(y5, out=scale)
-        np.abs(y, out=stage)
-        np.maximum(scale, stage, out=scale)
-
-        scale *= self.rtol
-        scale += self.atol
-
-        np.divide(y4, scale, out=y4)
-        np.max(y4, axis=1, out=error_norm)
-
-        return (y5, error_norm)
+        error = b["error_norm"][:n]
+        self._paso(y, h, self.atol, self.rtol, b["k1"], b["k7"], y5, error)
+        return y5, error
 
     def _factor_paso(self, error, aceptado, out=None):
         if out is None:
@@ -343,7 +281,6 @@ class SolverRayTracing:
 
         N = len(y)
         eventos = tuple(eventos)
-        escapes = [evento for evento in eventos if isinstance(evento, EscapeEvent)]
 
         if lambda_max is None:
             lambda_max = self._lambda_max_auto(y, eventos)
@@ -463,19 +400,41 @@ class SolverRayTracing:
 
                     pasos_aceptados[ids_acc] += 1
 
-                    evento_alpha = np.full(len(acc_idx), np.inf, dtype=float)
-                    evento_code = np.full(len(acc_idx), -1, dtype=np.int8)
+                    evento_alpha = np.full(len(acc_idx), np.inf)
 
                     for evento in eventos:
-                        detectado, alpha = evento.detect(y_prev, y_next)
-                        tomar = (detectado & (alpha < evento_alpha))
+                        refinar = isinstance(evento, CoordinateEvent)
+                        detectar = evento.candidatos if refinar else evento.detect
+                        mask, alpha = detectar(y_prev, y_next)
 
-                        evento_alpha[tomar] = alpha[tomar]
-                        evento_code[tomar] = evento.code
+                        i = np.flatnonzero(mask)
+                        if not i.size:
+                            continue
 
-                    ocurrio_evento = np.isfinite(evento_alpha)
+                        a = alpha[i]
 
-                    normales = ~ocurrio_evento
+                        if refinar:
+                            j = acc_idx[i]
+                            hit, a = evento.refinar(y_prev[i], y_next[i], b["k1"][j], b["k7"][j], h_acc[i], a)
+                            tomar = (a < evento_alpha[i]) & evento.valido(hit)
+                        else:
+                            hit = y_prev[i] + a[:, None] * (y_next[i] - y_prev[i])
+                            tomar = a < evento_alpha[i]
+
+                        # Primera intersección válida en parámetro afín.
+                        i = i[tomar]
+                        j = acc_idx[i]
+                        ids = ids_acc[i]
+
+                        evento_alpha[i] = a[tomar]
+
+                        estado[ids] = hit[tomar]
+                        parametro[ids] = parametro_batch[j] + evento_alpha[i] * h_acc[i]
+                        status[ids] = evento.code
+
+                        finished_batch[j] = True
+
+                    normales = ~np.isfinite(evento_alpha)
 
                     if np.any(normales):
                         normal_idx = acc_idx[normales]
@@ -485,38 +444,6 @@ class SolverRayTracing:
                         factor = self._factor_paso(error_acc[normales], np.ones(np.sum(normales), dtype=bool), out=b["factor"][:np.sum(normales)])
                         h_batch[normal_idx] *= factor
                         h_batch[normal_idx] = np.clip( h_batch[normal_idx], h_min, h_max)
-
-                    if np.any(ocurrio_evento):
-                        event_local = acc_idx[ocurrio_evento]
-                        event_ids = ids_acc[ocurrio_evento]
-                        alpha_event = evento_alpha[ocurrio_evento]
-
-                        y_hit = (y_prev[ocurrio_evento] + alpha_event[:, None] * (y_next[ocurrio_evento] - y_prev[ocurrio_evento]))
-                    
-                        esc = (evento_code[ocurrio_evento] == STATUS_ESCAPE)
-                        if len(escapes) == 1 and np.any(esc):
-                            idx = event_local[esc]
-                            y_hit[esc], alpha_event[esc] = (
-                                escapes[0].refinar(
-                                    y_batch[idx],
-                                    y_new[idx],
-                                    b["k1"][idx],
-                                    b["k7"][idx],
-                                    h_trial[idx],
-                                    alpha_event[esc],
-                                )
-                            )
-                            
-                        parametro_event = (parametro_batch[event_local] + alpha_event * h_acc[ocurrio_evento])
-
-                        estado[event_ids] = y_hit
-                        parametro[event_ids] = parametro_event
-                        status[event_ids] = evento_code[ocurrio_evento]
-
-                        finished_batch[event_local] = True
-
-                    if np.any(normales):
-                        normal_idx = acc_idx[normales]
 
                         llego = (parametro_batch[normal_idx] >= lambda_max - EPS)
 
